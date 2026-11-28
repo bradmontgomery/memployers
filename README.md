@@ -12,7 +12,7 @@ The primary goal is to let job candidates, career transitioners, and analysts un
 
 **Prerequisites:**
 - [uv](https://docs.astral.sh/uv/): installs Python 3.12 and the Python dev tools on first use. No `sqlite3` CLI needed.
-- Node.js 22+: only for the front-end checks (`make js-*`, `make smoke`); `npm ci` runs automatically.
+- Node.js 22.8+: only for the front-end checks (`make js-*`, `make smoke`); `npm ci` runs automatically.
 
 ```bash
 make build    # Rebuild the DB from SQL + weekly deltas, enrich it, copy it into docs/, and verify
@@ -44,6 +44,7 @@ make help     # List every target
 | `make smoke` | Playwright: boots the built site in headless Chromium and exercises every tab (needs network for the sql.js CDN) |
 
 > **CRAP for JS:** `tools/crap.py` scores Python only. On the JS side the same risk is held down by the two gates it combines: complexity ≤ 10 (ESLint) and ≥ 90% coverage on the logic modules. View code (HTML templates and SVG charts) is covered by the Playwright smoke tests instead of unit coverage.
+> Node's built-in coverage only counts files a test imports, so a new logic module needs its own `tests/js/*.test.js` and a `--test-coverage-include` entry in `package.json`.
 
 **Where things live**
 
