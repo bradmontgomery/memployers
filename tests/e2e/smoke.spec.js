@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
     if (m.type() === "error") problems.push(`console: ${m.text()}`);
   });
   await page.goto("/");
-  await expect(page.locator("#wasm-engine-badge")).toContainText("Ready");
+  await expect(page.locator("#wasm-engine-badge")).toContainText("Database loaded");
 });
 
 test.afterEach(() => {
@@ -30,7 +30,7 @@ const count = async (loc) => Number((await loc.textContent())?.trim());
 test("header counts and KPI ribbon come from the database", async ({ page }) => {
   expect(await count(page.locator("#nav-count-jobs"))).toBeGreaterThan(0);
   expect(await count(page.locator("#nav-count-companies"))).toBeGreaterThan(0);
-  await expect(page.locator("#kpi-ribbon .kpi-card")).toHaveCount(5);
+  await expect(page.locator("#kpi-ribbon .summary-line")).toContainText("open IT roles");
 });
 
 test("skills tab: picker, matches, network, heatmap and catalog render", async ({ page }) => {
@@ -44,7 +44,7 @@ test("skills tab: picker, matches, network, heatmap and catalog render", async (
 test("candidate matcher: clear, persona and résumé keywords", async ({ page }) => {
   await page.click("#clear-candidate-skills-btn");
   await expect(page.locator(".candidate-chip.selected")).toHaveCount(0);
-  await expect(page.locator("#candidate-match-results")).toContainText("Select one or more skills");
+  await expect(page.locator("#candidate-match-results")).toContainText("Pick a few skills");
 
   await page.locator(".persona-btn").first().click();
   expect(await page.locator(".candidate-chip.selected").count()).toBeGreaterThan(0);
@@ -70,7 +70,7 @@ test("market and corridors tabs draw their charts", async ({ page }) => {
   await openTab(page, "tab-corridors");
   await expect(page.locator("#memphis-corridor-map svg")).toBeVisible();
   await page.locator(".corridor-map-node").nth(1).click();
-  await expect(page.locator("#corridor-inspector-panel h3")).not.toBeEmpty();
+  await expect(page.locator("#corridor-inspector-panel h2")).not.toBeEmpty();
 });
 
 test("companies tab filters and opens a company modal", async ({ page }) => {
@@ -99,8 +99,46 @@ test("jobs tab: SQLite search, table view and job modal", async ({ page }) => {
 
   await page.click("#view-jobs-table-btn");
   await expect(page.locator("#jobs-results-container table tbody tr")).toHaveCount(total);
-  await page.locator("#jobs-results-container tbody tr").first().click();
+  await page.locator("#jobs-results-container tbody tr .open-job-modal").first().click();
   await expect(page.locator("#detail-modal-body h2")).not.toBeEmpty();
+});
+
+test("jobs tab: closed postings appear only with the toggle, and open their modal", async ({ page }) => {
+  await openTab(page, "tab-jobs");
+  const cards = page.locator("#jobs-results-container .entity-card");
+  const open = await cards.count();
+  await expect(page.locator("#jobs-results-container .tag-closed")).toHaveCount(0);
+
+  await page.check("#job-filter-closed");
+  await expect.poll(() => cards.count()).toBeGreaterThan(open);
+  const closed = page.locator("#jobs-results-container .entity-card:has(.tag-closed)");
+  await expect(closed).toHaveCount((await cards.count()) - open);
+  await closed.first().locator(".card-title").click();
+  await expect(page.locator("#detail-modal-body .tag-closed")).toBeVisible();
+});
+
+test("theme toggle flips and remembers the colour theme", async ({ page }) => {
+  const theme = async () => (await page.getAttribute("html", "data-theme")) ?? "";
+  await page.click("#theme-toggle-btn");
+  const first = await theme();
+  expect(["light", "dark"]).toContain(first);
+  await page.reload();
+  await expect(page.locator("#wasm-engine-badge")).toContainText("Database loaded");
+  expect(await theme()).toBe(first);
+  await page.click("#theme-toggle-btn");
+  expect(await theme()).not.toBe(first);
+});
+
+test("keyboard: a card opens with Enter and Escape returns focus", async ({ page }) => {
+  await openTab(page, "tab-companies");
+  const title = page.locator("#companies-grid .card-title").first();
+  await title.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#detail-modal-backdrop")).toHaveClass(/open/);
+  await expect(page.locator("#detail-modal-close")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#detail-modal-backdrop")).not.toHaveClass(/open/);
+  await expect(title).toBeFocused();
 });
 
 test("global search jumps to jobs with the query applied", async ({ page }) => {
@@ -112,11 +150,11 @@ test("global search jumps to jobs with the query applied", async ({ page }) => {
 
 test("SQL workbench runs curated, inspector and custom queries", async ({ page }) => {
   await openTab(page, "tab-sql");
-  await expect(page.locator("#sql-status-bar")).toContainText("Returned");
+  await expect(page.locator("#sql-status-bar")).toContainText("rows");
   expect(await page.locator("#sql-results-table-wrap tbody tr").count()).toBeGreaterThan(0);
 
   await page.locator(".sql-table-chip").first().click();
-  await expect(page.locator("#sql-active-title")).toContainText("Inspecting");
+  await expect(page.locator("#sql-active-title")).toContainText("The first rows of");
 
   await page.fill("#sql-editor-textarea", "SELECT COUNT(*) AS n FROM v_jobs_enriched WHERE is_active = 1");
   await page.click("#run-sql-btn");
@@ -125,7 +163,7 @@ test("SQL workbench runs curated, inspector and custom queries", async ({ page }
 
   await page.fill("#sql-editor-textarea", "SELEC nope");
   await page.click("#run-sql-btn");
-  await expect(page.locator("#sql-status-bar")).toContainText("SQL Error");
+  await expect(page.locator("#sql-status-bar")).toContainText("SQL error");
 });
 
 test("CSV export downloads the filtered jobs", async ({ page }) => {

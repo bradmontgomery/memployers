@@ -6,7 +6,7 @@ import { byId, downloadText, field } from "../dom.js";
 import { csvText, escHtml, fmtCurrency, present, roundedMean } from "../format.js";
 import { searchJobIds } from "../db.js";
 import { ALL, JOB_CSV_COLUMNS, filterJobs, jobCsvRows } from "../logic.js";
-import { payBadge, skillBadge, workModeBadge } from "./html.js";
+import { cardTitle, chipList, payBadge, tag, workModeBadge } from "./html.js";
 import { bindModalTriggers } from "./modals.js";
 
 /** @typedef {import("../types.js").Job} Job */
@@ -21,9 +21,15 @@ const JOB_FILTER_DEFAULTS = {
   "job-filter-sort": "default"
 };
 
-/** @returns {Job[]} the jobs matching the current filters, in the chosen order */
+/** @returns {boolean} whether "Show closed postings" is ticked */
+function showClosed() {
+  return /** @type {HTMLInputElement} */ (byId("job-filter-closed")).checked;
+}
+
+/** @returns {Job[]} the jobs matching the current filters, in the chosen order (closed ones only when asked) */
 export function getFilteredJobs() {
-  return filterJobs(DATA.jobs, {
+  const pool = showClosed() ? DATA.jobs.concat(DATA.closed_jobs) : DATA.jobs;
+  return filterJobs(pool, {
     query: field("job-filter-search").value || "",
     searchIds: STATE.wasmSearchJobIds,
     skill: field("job-filter-skill").value,
@@ -54,6 +60,7 @@ export function bindJobFilters() {
   Object.keys(JOB_FILTER_DEFAULTS)
     .filter((id) => id !== "job-filter-search")
     .forEach((id) => byId(id).addEventListener("change", renderJobsExplorer));
+  byId("job-filter-closed").addEventListener("change", renderJobsExplorer);
   byId("job-filter-reset").addEventListener("click", () => {
     Object.entries(JOB_FILTER_DEFAULTS).forEach(([id, value]) => (field(id).value = value));
     STATE.wasmSearchJobIds = null;
@@ -77,34 +84,24 @@ function setJobViewMode(mode) {
  * @param {Job} j
  * @returns {string}
  */
+function closedTag(j) {
+  return j.is_active === 0 ? tag("Closed", "tag-closed") : "";
+}
+
+/**
+ * Title, employer and place, role type and seniority, up to three skills, then work mode and pay.
+ * @param {Job} j
+ * @returns {string}
+ */
 function jobCard(j) {
   return `
-          <div class="entity-card open-job-modal" data-job="${j.job_id}" style="cursor:pointer;">
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
-                <span class="badge" style="background:var(--bg-elevated);color:var(--text-secondary);">${escHtml(j.role_classification)}</span>
-                <div style="display:flex;gap:5px;align-items:center;">
-                  ${payBadge(j.raw_compensation)}
-                  ${workModeBadge(j.work_mode)}
-                </div>
-              </div>
-              <div class="entity-card-title" style="margin-bottom:4px;">${escHtml(j.job_title)}</div>
-              <div style="font-size:13px;font-weight:700;color:var(--accent-secondary);margin-bottom:6px;">
-                ${escHtml(j.company_name)}
-                <span style="color:var(--text-muted);font-weight:400;font-size:12px;"> · ${escHtml(j.city)}, ${escHtml(j.state)}</span>
-              </div>
-              <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px;">
-                Seniority: <b>${escHtml(j.seniority_level)}</b>
-                ${j.residency_or_radius_rule ? ` · Policy: <span>${escHtml(j.residency_or_radius_rule)}</span>` : ""}
-              </div>
-              <div style="font-size:11.5px;color:var(--text-secondary);background:var(--bg-input);padding:7px 9px;border-radius:6px;margin-bottom:8px;">
-                <b>Raw Stack:</b> ${escHtml(j.tech_stack_tags)}
-              </div>
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:4px;border-top:1px solid var(--border-color);padding-top:8px;">
-              ${j.canonical_skills.map((sk) => skillBadge(sk)).join("")}
-            </div>
-          </div>`;
+    <article class="entity-card">
+      <div class="card-head">${cardTitle(j.job_title, "job", j.job_id)}${closedTag(j)}</div>
+      <div class="card-meta">${escHtml(j.company_name)} · ${escHtml(j.city)}, ${escHtml(j.state)}</div>
+      <p class="card-note">${escHtml(j.role_classification)} · ${escHtml(j.seniority_level)}</p>
+      ${chipList(j.canonical_skills, 3)}
+      <div class="card-foot">${workModeBadge(j.work_mode)}${payBadge(j.raw_compensation) || "<span>Pay not listed</span>"}</div>
+    </article>`;
 }
 
 /**
@@ -113,22 +110,17 @@ function jobCard(j) {
  */
 function jobRow(j) {
   return `
-              <tr class="open-job-modal" data-job="${j.job_id}" style="cursor:pointer;">
-                <td>${j.job_id}</td>
-                <td style="font-weight:700;color:var(--text-primary);">${escHtml(j.company_name)}</td>
-                <td style="font-weight:600;color:var(--accent-secondary);">${escHtml(j.job_title)}</td>
-                <td>${escHtml(j.role_classification)}</td>
-                <td>${escHtml(j.seniority_level)}</td>
-                <td>${workModeBadge(j.work_mode)}</td>
-                <td>${escHtml(j.city)}, ${escHtml(j.state)}</td>
-                <td style="font-family:var(--font-mono);color:#10b981;font-weight:600;">${escHtml(j.raw_compensation || "—")}</td>
-                <td>
-                  <div style="display:flex;flex-wrap:wrap;gap:3px;">
-                    ${j.canonical_skills.map((sk) => skillBadge(sk, "", { fill: "20" })).join("")}
-                  </div>
-                </td>
-                <td><a href="${escHtml(j.source_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation();">Posting ↗</a></td>
-              </tr>`;
+    <tr>
+      <td><button type="button" class="btn-quiet btn open-job-modal" data-job="${j.job_id}">${escHtml(j.job_title)}</button> ${closedTag(j)}</td>
+      <td>${escHtml(j.company_name)}</td>
+      <td>${escHtml(j.role_classification)}</td>
+      <td>${escHtml(j.seniority_level)}</td>
+      <td>${escHtml(j.work_mode)}</td>
+      <td>${escHtml(j.city)}, ${escHtml(j.state)}</td>
+      <td>${j.raw_compensation ? escHtml(j.raw_compensation) : '<span class="null">not listed</span>'}</td>
+      <td>${escHtml(j.canonical_skills.map((sk) => sk.name).join(", "))}</td>
+      <td><a href="${escHtml(j.source_url)}" target="_blank" rel="noopener">Posting ↗</a></td>
+    </tr>`;
 }
 
 /**
@@ -136,43 +128,31 @@ function jobRow(j) {
  * @returns {string}
  */
 function jobsTable(list) {
+  const heads = ["Job title", "Employer", "Role type", "Seniority", "Work mode", "Location", "Advertised pay", "Skills", "Source"];
   return `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Company</th>
-              <th>Job Title</th>
-              <th>Classification</th>
-              <th>Seniority</th>
-              <th>Work Mode</th>
-              <th>Location</th>
-              <th>Advertised Pay</th>
-              <th>Canonical Skills</th>
-              <th>Source</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${list.map(jobRow).join("")}
-          </tbody>
-        </table>
-      </div>
-    `;
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr>${heads.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead>
+        <tbody>${list.map(jobRow).join("")}</tbody>
+      </table>
+    </div>`;
 }
 
 export function renderJobsExplorer() {
   const list = getFilteredJobs();
   const withPay = present(list.map((j) => j.annual_mid_usd));
   const avgPay = roundedMean(withPay);
+  const total = DATA.jobs.length + (showClosed() ? DATA.closed_jobs.length : 0);
+  const pay = avgPay ? ` Average advertised midpoint: <b>${fmtCurrency(avgPay)}</b> (${withPay.length} list pay).` : "";
+  byId("job-results-summary").innerHTML = `Showing <b>${list.length}</b> of ${total} ${showClosed() ? "postings" : "open postings"}.${pay}`;
 
-  byId("job-results-summary").innerHTML = `
-    Showing <b>${list.length}</b> of ${DATA.jobs.length} Verified 2026 IT Job Postings
-    ${avgPay ? ` · Avg Advertised Midpoint: <b style="color:#10b981;">${fmtCurrency(avgPay)}</b> (${withPay.length} w/ pay)` : ""}
-  `;
+  const isCards = STATE.jobViewMode === "cards";
+  byId("view-jobs-cards-btn").classList.toggle("active", isCards);
+  byId("view-jobs-cards-btn").setAttribute("aria-pressed", String(isCards));
+  byId("view-jobs-table-btn").classList.toggle("active", !isCards);
+  byId("view-jobs-table-btn").setAttribute("aria-pressed", String(!isCards));
 
   const container = byId("jobs-results-container");
-  container.innerHTML =
-    STATE.jobViewMode === "cards" ? `\n      <div class="cards-grid">\n        ${list.map(jobCard).join("")}\n      </div>\n    ` : jobsTable(list);
+  container.innerHTML = isCards ? `<div class="cards-grid">${list.map(jobCard).join("")}</div>` : jobsTable(list);
   bindModalTriggers(container);
 }

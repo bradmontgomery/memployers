@@ -30,59 +30,31 @@ export function renderMarketVisualizations() {
   );
 
   const secContainer = byId("macro-sector-breakdown");
+  secContainer.innerHTML = `<div class="stack">${DATA.sectors.map(sectorRow).join("")}</div>`;
+  onClickAll(secContainer, ".sector-comp-link", (btn) => openCompanyModal(data(btn, "comp")));
+}
+
+/**
+ * One industry: name, estimated local tech roles as a bar (one colour: it's a magnitude),
+ * then employers and top skills as plain text.
+ * @param {import("../types.js").Sector} sec
+ * @returns {string}
+ */
+function sectorRow(sec) {
   const maxTech = Math.max(...DATA.sectors.map((s) => s.local_tech_roles_est || 1));
-
-  secContainer.innerHTML = `
-    <div style="display:flex;flex-direction:column;gap:10px;">
-      ${DATA.sectors
-        .map((sec) => {
-          const pct = Math.round((sec.local_tech_roles_est / maxTech) * 100);
-          return `
-          <div style="background:var(--bg-input);border:1px solid var(--border-color);border-radius:10px;padding:11px 14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
-              <div style="font-weight:700;font-size:13.5px;color:var(--text-primary);display:flex;align-items:center;gap:8px;">
-                <span style="width:10px;height:10px;border-radius:3px;background:${sec.color};display:inline-block;"></span>
-                ${escHtml(sec.name)}
-              </div>
-              <div style="font-size:12px;color:var(--text-secondary);display:flex;gap:10px;">
-                <span><b>${sec.company_count}</b> Employers</span>
-                <span><b>${sec.job_count}</b> Verified Postings</span>
-                <span style="color:${sec.color};font-weight:700;">~${sec.local_tech_roles_est} Local Tech Est.</span>
-                <span>Avg Pay: <b>${fmtShortK(sec.avg_salary_usd)}</b></span>
-              </div>
-            </div>
-            <div style="height:7px;background:var(--bg-elevated);border-radius:99px;overflow:hidden;margin-bottom:8px;">
-              <div style="width:${pct}%;height:100%;background:${sec.color};border-radius:99px;"></div>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;">
-              <div style="color:var(--text-muted);">
-                <b>Key Employers:</b>
-                ${sec.companies
-                  .slice(0, 5)
-                  .map(
-                    (c) =>
-                      `<a href="#" class="sector-comp-link" data-comp="${escHtml(c.company_name)}" style="color:var(--text-secondary);text-decoration:underline;margin-right:6px;">${escHtml(c.company_name)}</a>`
-                  )
-                  .join("")}
-              </div>
-              <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                ${sec.top_skills
-                  .slice(0, 3)
-                  .map(
-                    (sk) =>
-                      `<span class="badge" style="background:${sk.color}20;color:${sk.color};font-size:10.5px;">${escHtml(sk.name)}</span>`
-                  )
-                  .join("")}
-              </div>
-            </div>
-          </div>`;
-        })
-        .join("")}
-    </div>
-  `;
-
-  onClickAll(secContainer, ".sector-comp-link", (a, e) => {
-    e.preventDefault();
-    openCompanyModal(data(a, "comp"));
-  });
+  const pct = Math.round((sec.local_tech_roles_est / maxTech) * 100);
+  const employers = sec.companies
+    .slice(0, 4)
+    .map((c) => `<button type="button" class="btn-quiet btn btn-sm sector-comp-link" data-comp="${escHtml(c.company_name)}">${escHtml(c.company_name)}</button>`)
+    .join("");
+  const pay = sec.avg_salary_usd ? ` · avg ${fmtShortK(sec.avg_salary_usd)}` : "";
+  return `
+    <div class="bar-row">
+      <div class="bar-label">
+        <b>${escHtml(sec.name)}</b>
+        <span class="meta num">~${sec.local_tech_roles_est.toLocaleString()} tech roles · ${sec.job_count} open postings${pay}</span>
+      </div>
+      <div class="bar-track" role="img" aria-label="${pct}% of the largest industry"><div class="bar-fill" style="width:${pct}%"></div></div>
+      <div class="card-meta">${employers}${sec.top_skills.length ? ` · ${escHtml(sec.top_skills.slice(0, 3).map((sk) => sk.name).join(", "))}` : ""}</div>
+    </div>`;
 }

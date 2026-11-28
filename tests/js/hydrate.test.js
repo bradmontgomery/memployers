@@ -23,6 +23,15 @@ test("loads every company and only active jobs", () => {
   assert.ok(data.jobs.length < scalar("SELECT COUNT(*) FROM job_postings"), "fixture should include closed jobs");
 });
 
+test("closed jobs are loaded separately and never counted", () => {
+  assert.equal(data.closed_jobs.length, scalar("SELECT COUNT(*) FROM v_jobs_enriched WHERE is_active = 0"));
+  assert.ok(data.closed_jobs.length > 0, "fixture should include closed jobs");
+  const closedIds = new Set(data.closed_jobs.map((j) => j.job_id));
+  assert.ok(data.closed_jobs.every((j) => j.is_active === 0 && Array.isArray(j.skill_ids) && j.corridor_group_id));
+  assert.ok(data.companies.every((c) => c.jobs.every((j) => !closedIds.has(j.job_id))));
+  assert.ok(data.skills.every((s) => s.job_ids.every((id) => !closedIds.has(id))));
+});
+
 test("each job carries its company's classification and its canonical skills", () => {
   const byName = new Map(data.companies.map((c) => [c.company_name, c]));
   for (const j of data.jobs) {

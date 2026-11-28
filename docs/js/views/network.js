@@ -29,14 +29,11 @@ function renderSelectionBanner(node) {
   banner.style.display = "flex";
   const label = node.type === "skill" ? DATA.skills.find((s) => s.id === node.id)?.name : node.id;
   banner.innerHTML = `
-      <div>
-        Showing network connections for <b>${escHtml(label)}</b> (${node.type.toUpperCase()}).
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm btn-primary" id="banner-inspect-btn">Open Full Deep-Dive</button>
-        <button class="btn btn-sm" id="banner-clear-btn">Clear Isolation</button>
-      </div>
-    `;
+    <span>Showing connections for <b>${escHtml(label)}</b>.</span>
+    <span class="results-actions">
+      <button class="btn btn-sm btn-primary" id="banner-inspect-btn">Open details</button>
+      <button class="btn btn-sm" id="banner-clear-btn">Show everything</button>
+    </span>`;
   byId("banner-clear-btn").onclick = () => {
     STATE.networkActiveNode = null;
     renderNetworkSection();

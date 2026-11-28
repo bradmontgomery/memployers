@@ -59,6 +59,7 @@
  * @property {number | null} annual_mid_usd
  * @property {string | null} residency_or_radius_rule
  * @property {string | null} posting_status_2026
+ * @property {number} is_active  1 open, 0 closed (from v_jobs_enriched)
  * @property {string | null} requisition_id
  * @property {string} source_url
  * @property {string | null} career_portal_url
@@ -213,7 +214,8 @@
  * @property {Record<string, SkillCategoryMeta>} skill_categories
  * @property {Skill[]} skills
  * @property {Company[]} companies
- * @property {Job[]} jobs
+ * @property {Job[]} jobs  open postings; every count and match uses these
+ * @property {Job[]} closed_jobs  closed postings, shown only with "Show closed"
  * @property {Corridor[]} corridors
  * @property {Sector[]} sectors
  * @property {Record<string, any>[]} benchmarks
