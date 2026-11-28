@@ -91,3 +91,12 @@ test("inspectTableSql lists objects for sqlite_master and samples other tables",
   assert.match(inspectTableSql("sqlite_master"), /FROM sqlite_master WHERE type IN/);
   assert.equal(inspectTableSql("companies"), "SELECT * FROM companies LIMIT 50;");
 });
+
+test("sql.js versions match: npm (tests), cdnjs script tag and SQL_JS_CDN (browser)", () => {
+  const root = new URL("../../", import.meta.url);
+  const npmVersion = JSON.parse(fs.readFileSync(new URL("package.json", root), "utf8")).devDependencies["sql.js"];
+  const html = fs.readFileSync(new URL("docs/index.html", root), "utf8");
+  const [, tagVersion] = /cdnjs\.cloudflare\.com\/ajax\/libs\/sql\.js\/([\d.]+)\//.exec(html) ?? [];
+  assert.equal(tagVersion, npmVersion, "docs/index.html <script> tag");
+  assert.equal(SQL_JS_CDN, `https://cdnjs.cloudflare.com/ajax/libs/sql.js/${npmVersion}/`, "SQL_JS_CDN in docs/js/db.js");
+});

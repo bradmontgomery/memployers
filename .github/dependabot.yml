@@ -14,6 +14,13 @@ updates:
     cooldown: { default-days: 14 }
     groups:
       dev-tools: { patterns: ["*"] }
+    ignore:
+      # The site loads sql.js from cdnjs (docs/index.html, docs/js/db.js); the npm copy only
+      # runs the Node tests and must match it, so upgrade all three by hand, together.
+      - dependency-name: sql.js
+      # Types must match the Node major CI runs (22), not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: uv
     directory: /
