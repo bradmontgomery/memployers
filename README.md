@@ -56,7 +56,7 @@ make help     # List every target
 | `taxonomy/*.toml` | Skills and their regex patterns, corridors, macro-sectors, and the curated SQL slices. Edit these to retune classification. |
 | `src/memployers/` | Build pipeline: `database` (build/apply deltas), `enrich` (taxonomy tables), `verify`, `cli` |
 | `tools/crap.py` | CRAP report used by `make crap` |
-| `docs/` | The static site (GitHub Pages) plus the copied DB |
+| `docs/` | The static site (GitHub Pages). `make build` copies the DB here; the `.db` files are generated and gitignored, and CI rebuilds them for every deploy. |
 | `docs/js/` | Browser ES modules, no build step. Data: `db` (sql.js wrappers), `hydrate` (DB → dataset), `logic` (matching, filters, sorts), `format`. UI: `views/*` (one per tab, plus `modals`), `charts`, and the entry point `main`. |
 | `tests/js/`, `tests/e2e/` | `node:test` unit tests for the JS modules; Playwright smoke tests for the site |
 
