@@ -21,6 +21,7 @@ def make_source_tree(root: Path) -> Paths:
     shutil.copytree(REPO_ROOT / "taxonomy", root / "taxonomy")
     (root / "docs").mkdir()
     for name in STATIC_SITE_FILES:
+        (root / "docs" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / "docs" / name, root / "docs" / name)
     return Paths(root)
 

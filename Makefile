@@ -17,9 +17,12 @@ DELTAS      := $(sort $(wildcard weekly_delta_*.sql))
 TAXONOMY    := $(wildcard taxonomy/*.toml)
 PY_SRC      := $(wildcard src/memployers/*.py)
 PY_PATHS    := src tests tools
+NPM         ?= npm
+NODE_DEPS   := node_modules/.package-lock.json
 
 .DEFAULT_GOAL := build
-.PHONY: all build db apply-delta bundle verify serve lint format typecheck test crap ci clean help
+.PHONY: all build db apply-delta bundle verify serve lint format typecheck test crap \
+        js-lint js-typecheck js-test smoke ci clean help
 .DELETE_ON_ERROR:
 
 all: build ## Alias for `build`
@@ -77,12 +80,35 @@ test: ## Run tests with coverage (fails below 90%); writes coverage.json for `ma
 crap: test ## Fail if any function's CRAP score (complexity x missing coverage) exceeds 30 (runs tests first)
 	$(RUN) python tools/crap.py --coverage coverage.json
 
-ci: lint typecheck test crap build ## Everything CI runs: lint, types, tests, CRAP, then the full build
+# ------------------------------------------------------------------------------
+# Front end (docs/js): ESLint, tsc --checkJs, node:test, Playwright
+# ------------------------------------------------------------------------------
+$(NODE_DEPS): package.json package-lock.json
+	$(NPM) ci
+	@touch $@
+
+js-lint: $(NODE_DEPS) ## Lint the browser modules and JS tests (ESLint, complexity <= 10)
+	$(NPM) run --silent lint
+
+js-typecheck: $(NODE_DEPS) ## Type-check the browser modules from their JSDoc (tsc --checkJs, strict)
+	$(NPM) run --silent typecheck
+
+js-test: $(NODE_DEPS) $(DOCS_DB) ## Unit-test the JS data/logic modules against the built DB (fails below 90% coverage)
+	$(NPM) run --silent test
+
+smoke: $(NODE_DEPS) build ## Drive the built site in headless Chromium (needs network for the sql.js CDN)
+	npx playwright install chromium
+	$(NPM) run --silent smoke
+
+# ------------------------------------------------------------------------------
+# Everything
+# ------------------------------------------------------------------------------
+ci: lint typecheck test crap build js-lint js-typecheck js-test smoke ## Everything CI runs: Python and JS checks, the full build, then browser smoke tests
 
 clean: ## Remove generated databases and test/coverage output
 	@echo "==> Cleaning generated build artifacts..."
 	rm -f $(DB_FILE) $(DOCS_DB) $(DB_FILE).tmp coverage.json .coverage
-	rm -rf .pytest_cache .ruff_cache
+	rm -rf .pytest_cache .ruff_cache test-results playwright-report
 	find . -name __pycache__ -type d -prune -not -path "./.venv/*" -exec rm -rf {} +
 
 help: ## Show available Make targets

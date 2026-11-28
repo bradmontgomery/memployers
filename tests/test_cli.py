@@ -36,7 +36,7 @@ def test_apply_delta_command(site: Paths, capsys: pytest.CaptureFixture[str]):
     ],
 )
 def test_errors_print_to_stderr_and_return_1(site: Paths, capsys: pytest.CaptureFixture[str], args, message):
-    (site.docs_dir / "app.js").write_text("")  # makes `verify` fail
+    (site.docs_dir / "js" / "main.js").write_text("")  # makes `verify` fail
     assert run(site, *args) == 1
     assert message in capsys.readouterr().err
 

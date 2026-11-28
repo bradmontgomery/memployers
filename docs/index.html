@@ -73,7 +73,9 @@
   <!-- Main Workspace -->
   <main class="main-container">
     <!-- Global KPI Ribbon -->
-    <section class="kpi-ribbon" id="kpi-ribbon"></section>
+    <section class="kpi-ribbon" id="kpi-ribbon">
+      <div class="panel-card">Loading the jobs database… If this message doesn't go away, the page was probably opened straight from a file: run <code>make serve</code> and open http://127.0.0.1:8080.</div>
+    </section>
 
     <!-- ================================================================== -->
     <!-- TAB 1: SKILLS <-> EMPLOYERS HUB (PRIMARY CANDIDATE GOAL)            -->
@@ -489,7 +491,6 @@
   <div id="chart-tooltip" class="chart-tooltip"></div>
 
   <!-- SQLite DB Bundle + Chart Engine + Main App Logic -->
-  <script src="./charts.js"></script>
-  <script src="./app.js"></script>
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>

@@ -34,8 +34,8 @@ def test_summary_text():
 
 
 def test_verify_reports_missing_site_files(site: Paths, tax: Taxonomy):
-    (site.docs_dir / "app.js").unlink()
-    with pytest.raises(VerificationError, match=r"Missing or empty build artifact: .*app\.js"):
+    (site.docs_dir / "js" / "main.js").unlink()
+    with pytest.raises(VerificationError, match=r"Missing or empty build artifact: .*main\.js"):
         verify_build(site, tax)
 
 

@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "maxNodeModuleJsDepth": 0
   },
-  "include": ["docs/js/**/*.js", "tests/js/**/*.js"]
+  "include": ["docs/js/**/*.js", "tests/js/**/*.js", "tests/e2e/**/*.js", "*.config.js"]
 }

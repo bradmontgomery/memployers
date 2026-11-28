@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DB_NAME = "memphis_it_jobs_2026.db"
-STATIC_SITE_FILES = ("index.html", "styles.css", "charts.js", "app.js")
+STATIC_SITE_FILES = ("index.html", "styles.css", "js/main.js")
 
 
 @dataclass(frozen=True)

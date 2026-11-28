@@ -10,12 +10,14 @@ The primary goal is to let job candidates, career transitioners, and analysts un
 
 ## 🛠️ Build & Local Preview (`Makefile`)
 
-**Prerequisites:** [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the dev tools on first use; no `sqlite3` CLI is needed.
+**Prerequisites:**
+- [uv](https://docs.astral.sh/uv/): installs Python 3.12 and the Python dev tools on first use. No `sqlite3` CLI needed.
+- Node.js 22+: only for the front-end checks (`make js-*`, `make smoke`); `npm ci` runs automatically.
 
 ```bash
 make build    # Rebuild the DB from SQL + weekly deltas, enrich it, copy it into docs/, and verify
 make serve    # Build, then preview the site at http://127.0.0.1:8080
-make ci       # Everything CI runs: lint, type check, tests, CRAP, then the full build
+make ci       # Everything CI runs: Python + JS lint/types/tests, CRAP, the full build, then browser smoke tests
 make help     # List every target
 ```
 
@@ -36,6 +38,12 @@ make help     # List every target
 | `make typecheck` | ty |
 | `make test` | pytest with branch coverage; fails below 90% |
 | `make crap` | Fails if any function's CRAP score (complexity × missing coverage) exceeds 30 |
+| `make js-lint` | ESLint on `docs/js` and the JS tests; cyclomatic complexity ≤ 10 per function |
+| `make js-typecheck` | `tsc --checkJs` in strict mode, driven by JSDoc types (`docs/js/types.js`) |
+| `make js-test` | `node:test` on the data/logic modules against the built DB; fails below 90% line/branch/function coverage |
+| `make smoke` | Playwright: boots the built site in headless Chromium and exercises every tab (needs network for the sql.js CDN) |
+
+> **CRAP for JS:** `tools/crap.py` scores Python only. On the JS side the same risk is held down by the two gates it combines: complexity ≤ 10 (ESLint) and ≥ 90% coverage on the logic modules. View code (HTML templates and SVG charts) is covered by the Playwright smoke tests instead of unit coverage.
 
 **Where things live**
 
@@ -46,6 +54,8 @@ make help     # List every target
 | `src/memployers/` | Build pipeline: `database` (build/apply deltas), `enrich` (taxonomy tables), `verify`, `cli` |
 | `tools/crap.py` | CRAP report used by `make crap` |
 | `docs/` | The static site (GitHub Pages) plus the copied DB |
+| `docs/js/` | Browser ES modules, no build step. Data: `db` (sql.js wrappers), `hydrate` (DB → dataset), `logic` (matching, filters, sorts), `format`. UI: `views/*` (one per tab, plus `modals`), `charts`, and the entry point `main`. |
+| `tests/js/`, `tests/e2e/` | `node:test` unit tests for the JS modules; Playwright smoke tests for the site |
 
 ---
 

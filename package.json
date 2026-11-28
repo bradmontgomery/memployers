@@ -7,9 +7,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "lint": "eslint docs/js tests/js tests/e2e",
+    "lint": "eslint .",
     "typecheck": "tsc -p jsconfig.json",
-    "test": "c8 node --test tests/js/",
+    "test": "node --test --test-reporter=spec --experimental-test-coverage --test-coverage-include=docs/js/format.js --test-coverage-include=docs/js/db.js --test-coverage-include=docs/js/hydrate.js --test-coverage-include=docs/js/logic.js --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 \"tests/js/*.test.js\"",
     "smoke": "playwright test"
   },
   "devDependencies": {
