@@ -405,22 +405,45 @@ function bindKeyActivate(el, fn) {
 // 3. Demand vs. pay bubble plot
 // ---------------------------------------------------------------------------
 
+/** @param {Skill} sk */
+const bubbleRadius = (sk) => Math.max(5, Math.min(20, 3 + Math.sqrt(sk.job_count) * 3));
+
+/** @param {Skill} sk */
+const bubbleLabel = (sk) => sk.name.split(/[,&(]/)[0].trim();
+
 /**
- * Direct-label the busiest skills, skipping any label that would collide with one already placed
- * (or with the median-line label at the left edge). Unlabelled bubbles are named on hover/focus.
+ * Rectangles overlap?
+ * @param {number[]} a  [x0, y0, x1, y1]
+ * @param {number[]} b
+ */
+const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Direct-label the busiest skills. A label sits above its bubble and is skipped when its box
+ * would hit another label or another bubble. Unlabelled bubbles are named on hover/focus.
  * @param {Skill[]} skills
  * @param {(sk: Skill) => [number, number]} pos
- * @returns {Set<string>}
+ * @returns {Map<string, [number, number]>}  skill id -> label anchor (x, baseline y)
  */
 function pickBubbleLabels(skills, pos) {
-  /** @type {[number, number][]} */
+  const circles = skills.map((sk) => {
+    const [cx, cy] = pos(sk);
+    const r = bubbleRadius(sk);
+    return { id: sk.id, box: [cx - r, cy - r, cx + r, cy + r] };
+  });
+  /** @type {number[][]} */
   const placed = [];
-  const out = new Set();
-  for (const sk of [...skills].sort((a, b) => b.job_count - a.job_count).slice(0, 10)) {
-    const [px, py] = pos(sk);
-    if (placed.some(([qx, qy]) => Math.abs(px - qx) < 110 && Math.abs(py - qy) < 22)) continue;
-    placed.push([px, py]);
-    out.add(sk.id);
+  /** @type {Map<string, [number, number]>} */
+  const out = new Map();
+  for (const sk of [...skills].sort((a, b) => b.job_count - a.job_count).slice(0, 12)) {
+    const [cx, cy] = pos(sk);
+    const baseline = cy - bubbleRadius(sk) - 6;
+    const halfW = bubbleLabel(sk).length * 3.6 + 2;
+    const box = [cx - halfW, baseline - 12, cx + halfW, baseline + 3];
+    const hitsCircle = circles.some((c) => c.id !== sk.id && overlaps(box, c.box));
+    if (hitsCircle || placed.some((p) => overlaps(box, p))) continue;
+    placed.push(box);
+    out.set(sk.id, [cx, baseline]);
   }
   return out;
 }
@@ -460,19 +483,25 @@ export function renderSkillBubblePlot(container, data, callbacks) {
        <text x="${pad.left + 6}" y="${y(median) - 6}" style="fill:var(--ink-2);paint-order:stroke;stroke:var(--surface);stroke-width:4px" font-size="13">Median pay, all roles: ${fmtShortK(median)}</text>`
     : "";
 
-  const labelled = pickBubbleLabels(skills, (sk) => [x(sk.total_company_count), y(/** @type {number} */ (sk.avg_salary_usd))]);
+  /** @param {Skill} sk @returns {[number, number]} */
+  const pos = (sk) => [x(sk.total_company_count), y(/** @type {number} */ (sk.avg_salary_usd))];
+  const labels = pickBubbleLabels(skills, pos);
   const bubbles = [...skills]
     .sort((a, b) => b.job_count - a.job_count)
     .map((sk) => {
-      const r = Math.max(5, Math.min(20, 3 + Math.sqrt(sk.job_count) * 3));
-      const label = labelled.has(sk.id)
-        ? `<text y="${-r - 6}" text-anchor="middle" style="fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px" font-size="13">${escHtml(sk.name.split(/[,&(]/)[0].trim())}</text>`
-        : "";
-      return `<g class="skill-bubble" data-id="${escHtml(sk.id)}" transform="translate(${x(sk.total_company_count)}, ${y(/** @type {number} */ (sk.avg_salary_usd))})" style="cursor:pointer" ${focusable(`${sk.name}: ${sk.total_company_count} employers, average pay ${fmtShortK(sk.avg_salary_usd)}, ${sk.job_count} open roles`)}>
+      const r = bubbleRadius(sk);
+      const [cx, cy] = pos(sk);
+      return `<g class="skill-bubble" data-id="${escHtml(sk.id)}" transform="translate(${cx}, ${cy})" style="cursor:pointer" ${focusable(`${sk.name}: ${sk.total_company_count} employers, average pay ${fmtShortK(sk.avg_salary_usd)}, ${sk.job_count} open roles`)}>
         <circle r="${Math.max(12, r)}" style="fill:transparent" />
         <circle r="${r}" style="fill:${categoryVar(cats, sk.category)};fill-opacity:0.85;stroke:var(--surface);stroke-width:2" />
-        ${label}
       </g>`;
+    })
+    .join("");
+  const labelLayer = skills
+    .filter((sk) => labels.has(sk.id))
+    .map((sk) => {
+      const [lx, ly] = /** @type {[number, number]} */ (labels.get(sk.id));
+      return `<text x="${lx}" y="${ly}" text-anchor="middle" style="fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none" font-size="13">${escHtml(bubbleLabel(sk))}</text>`;
     })
     .join("");
 
@@ -486,6 +515,7 @@ export function renderSkillBubblePlot(container, data, callbacks) {
         <text x="${pad.left + plotW / 2}" y="${height - 12}" text-anchor="middle" style="fill:var(--ink-2)" font-size="13">Employers hiring for the skill</text>
         <text transform="translate(16, ${pad.top + plotH / 2}) rotate(-90)" text-anchor="middle" style="fill:var(--ink-2)" font-size="13">Average advertised pay (midpoint)</text>
         ${bubbles}
+        <g aria-hidden="true">${labelLayer}</g>
       </svg>
     </div>`;
 

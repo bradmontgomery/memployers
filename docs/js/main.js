@@ -76,6 +76,7 @@ async function initApp() {
 // Event wiring
 // ---------------------------------------------------------------------------
 
+/** Same key the inline <head> script reads to apply the theme before first paint. */
 const THEME_KEY = "memployers-theme";
 
 /** @returns {"light" | "dark"} the theme in effect: the user's pick, else the OS setting */
@@ -100,16 +101,6 @@ function setTheme(theme) {
   showThemeLabel();
 }
 
-/** Apply a theme saved on an earlier visit, if any. */
-function restoreTheme() {
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
-  } catch {
-    /* storage blocked: follow the OS */
-  }
-}
-restoreTheme();
 
 /** @param {string} tabId */
 function switchTab(tabId) {

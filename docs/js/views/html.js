@@ -99,6 +99,20 @@ export function chipList(skills, max = 3) {
 }
 
 /**
+ * Chips for a match: up to `maxHits` skills you have, `maxGaps` you lack, then "+N more".
+ * @param {SkillLike[]} hits
+ * @param {SkillLike[]} gaps
+ * @param {number} [maxHits]
+ * @param {number} [maxGaps]
+ * @returns {string}
+ */
+export function matchChips(hits, gaps, maxHits = 3, maxGaps = 1) {
+  const hidden = Math.max(0, hits.length - maxHits) + Math.max(0, gaps.length - maxGaps);
+  const more = hidden ? `<span class="chip more">+${hidden} more</span>` : "";
+  return `<div class="chips">${hits.slice(0, maxHits).map((s) => skillChip(s, "hit")).join("")}${gaps.slice(0, maxGaps).map((s) => skillChip(s, "gap")).join("")}${more}</div>`;
+}
+
+/**
  * The card's title as a button whose hit area stretches over the whole card.
  * @param {string} text
  * @param {"company" | "job" | "skill"} kind

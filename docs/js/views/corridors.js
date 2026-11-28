@@ -64,11 +64,14 @@ export function renderCorridorInspector() {
   bindModalTriggers(panel);
 }
 
-/** Work modes in a fixed order, each with its validated categorical slot. */
+/**
+ * Work modes in a fixed order. Neutral blues/grey, not the --cat slots: those mean skill
+ * categories on this same tab, and colour must follow one entity.
+ */
 const WORK_MODES = /** @type {const} */ ([
-  ["On-site", "onsite", "var(--cat-1)"],
-  ["Hybrid", "hybrid", "var(--cat-2)"],
-  ["Remote", "remote", "var(--cat-3)"]
+  ["On-site", "onsite", "var(--mark)"],
+  ["Hybrid", "hybrid", "var(--seq-2)"],
+  ["Remote", "remote", "var(--silt)"]
 ]);
 
 /**

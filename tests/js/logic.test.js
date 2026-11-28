@@ -222,6 +222,14 @@ test("filterJobs sorts by each option; unknown falls back to job id", () => {
   assert.ok(isSorted(sorted("bogus"), (a, b) => a.job_id - b.job_id));
 });
 
+test("jobCsvRows marks closed postings so a mixed export stays readable", () => {
+  const rows = jobCsvRows([data.jobs[0], ...data.closed_jobs.slice(0, 1)]);
+  const col = JOB_CSV_COLUMNS.indexOf("is_active");
+  assert.ok(col >= 0);
+  assert.equal(rows[0][col], 1);
+  if (data.closed_jobs.length) assert.equal(rows[1][col], 0);
+});
+
 test("jobCsvRows follows JOB_CSV_COLUMNS", () => {
   const [row] = jobCsvRows([data.jobs[0]]);
   assert.equal(row.length, JOB_CSV_COLUMNS.length);

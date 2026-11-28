@@ -5,7 +5,7 @@ import { DATA, STATE } from "../state.js";
 import { byId, data, onClickAll } from "../dom.js";
 import { escHtml, fmtCurrency } from "../format.js";
 import { candidateMatch, extractSkillIds, toggle } from "../logic.js";
-import { cardTitle, categoryDot, payBadge, plural, skillChip, tag, workModeBadge } from "./html.js";
+import { cardTitle, categoryDot, matchChips, payBadge, plural, tag, workModeBadge } from "./html.js";
 import { bindModalTriggers } from "./modals.js";
 
 /** @typedef {import("../types.js").Skill} Skill */
@@ -76,10 +76,7 @@ function matchCompanyCard(mc) {
         ${c.is_watchlist_only ? tag("Watchlist") : ""}
       </div>
       <div class="card-meta">${escHtml(c.macro_sector_name)} · ${escHtml(c.corridor_short_name)}</div>
-      <div class="chips">
-        ${mc.matchedSkills.map((s) => skillChip(s, "hit")).join("")}
-        ${mc.missingSkills.slice(0, 2).map((s) => skillChip(s, "gap")).join("")}
-      </div>
+      ${matchChips(mc.matchedSkills, mc.missingSkills)}
       <div class="card-foot"><span>${roles}</span></div>
     </article>`;
 }
@@ -94,10 +91,7 @@ function matchJobCard(mj) {
     <article class="entity-card">
       ${cardTitle(j.job_title, "job", j.job_id)}
       <div class="card-meta">${escHtml(j.company_name)} · ${escHtml(j.city)}, ${escHtml(j.state)}</div>
-      <div class="chips">
-        ${mj.hitSkills.map((s) => skillChip(s, "hit")).join("")}
-        ${mj.missingJobSkills.map((s) => skillChip(s, "gap")).join("")}
-      </div>
+      ${matchChips(mj.hitSkills, mj.missingJobSkills)}
       <div class="card-foot">${workModeBadge(j.work_mode)}${payBadge(j.raw_compensation)}</div>
     </article>`;
 }

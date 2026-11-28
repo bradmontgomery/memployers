@@ -9,6 +9,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700;800&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
+  <!-- Apply a saved theme before first paint, so the page doesn't flash the OS theme. -->
+  <script>
+    try {
+      var t = localStorage.getItem("memployers-theme");
+      if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
   <!-- SQLite compiled to WebAssembly (sql.js): the whole dataset is queried in the browser. -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js" crossorigin="anonymous"></script>
 </head>
@@ -101,7 +108,7 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title" id="heatmap-heading">🟦 Skills × top employers</h2>
-            <p class="panel-subtitle">Each number is the open roles at that employer needing that skill; darker means more. A dot means the employer uses the skill but has no open role for it. Select a cell for details.</p>
+            <p class="panel-subtitle">Each number is the open roles at that employer needing that skill; deeper blue means more (see the key). A dot means the employer uses the skill but has no open role for it. Select a cell for details.</p>
           </div>
         </div>
         <div id="skill-employer-heatmap"></div>
