@@ -10,25 +10,53 @@ The primary goal is to let job candidates, career transitioners, and analysts un
 
 ## 🛠️ Build & Local Preview (`Makefile`)
 
-All database compilation, skill taxonomy enrichment, static bundling, verification, and local preview steps are managed by the `Makefile`:
+**Prerequisites:**
+- [uv](https://docs.astral.sh/uv/): installs Python 3.12 and the Python dev tools on first use. No `sqlite3` CLI needed.
+- Node.js 22.8+: only for the front-end checks (`make js-*`, `make smoke`); `npm ci` runs automatically.
 
 ```bash
-# Full build: rebuild SQLite DB from .sql, enrich skill tables/views, bundle into docs/, and verify
-make build
-
-# Preview the `docs/` site locally at http://127.0.0.1:8080
-make serve
-
-# Other individual targets
-make db       # Rebuild memphis_it_jobs_2026.db from memphis_it_jobs_2026.sql + all weekly_delta_*.sql (in date order) + enrich via analytics.py
-make apply-delta DELTA=weekly_delta_YYYY_MM_DD.sql
-              # Apply one weekly delta to the existing .db: backs up to .db.backup, runs sqlite3 -bail,
-              # checks integrity/foreign keys, re-enriches skill tables, prints totals
-make bundle   # Copy .db to docs/memphis_it_jobs_2026.db and generate docs/db_bundle.js + docs/.nojekyll
-make verify   # Check the DB, skill coverage of every active job, the curated SQL slices, and docs/ assets
-make clean    # Remove generated .db and bundle artifacts
-make help     # List all Makefile targets
+make build    # Rebuild the DB from SQL + weekly deltas, enrich it, copy it into docs/, and verify
+make serve    # Build, then preview the site at http://127.0.0.1:8080
+make ci       # Everything CI runs: Python + JS lint/types/tests, CRAP, the full build, then browser smoke tests
+make help     # List every target
 ```
+
+**Data targets**
+
+| Target | What it does |
+|---|---|
+| `make db` | Rebuild `memphis_it_jobs_2026.db` from `memphis_it_jobs_2026.sql` + every `weekly_delta_*.sql` (oldest first), then enrich it. A failing script leaves the existing DB untouched. |
+| `make apply-delta DELTA=weekly_delta_YYYY_MM_DD.sql` | Apply one new delta to the existing DB (keeps `.db.backup`), then re-enrich. |
+| `make bundle` | Copy the DB into `docs/`, where the browser loads it with `sql.js`. |
+| `make verify` | Check DB integrity, that every active job has a skill, that the curated SQL slices return rows, and that `docs/` is current. |
+
+**Code-quality targets**
+
+| Target | What it does |
+|---|---|
+| `make lint` / `make format` | ruff lint + format check / auto-fix |
+| `make typecheck` | ty |
+| `make test` | pytest with branch coverage; fails below 90% |
+| `make crap` | Fails if any function's CRAP score (complexity × missing coverage) exceeds 30 |
+| `make js-lint` | ESLint on `docs/js` and the JS tests; cyclomatic complexity ≤ 10 per function |
+| `make js-typecheck` | `tsc --checkJs` in strict mode, driven by JSDoc types (`docs/js/types.js`) |
+| `make js-test` | `node:test` on the data/logic modules against the built DB; fails below 90% line/branch/function coverage |
+| `make smoke` | Playwright: boots the built site in headless Chromium and exercises every tab (needs network for the sql.js CDN) |
+
+> **CRAP for JS:** `tools/crap.py` scores Python only. On the JS side the same risk is held down by the two gates it combines: complexity ≤ 10 (ESLint) and ≥ 90% coverage on the logic modules. View code (HTML templates and SVG charts) is covered by the Playwright smoke tests instead of unit coverage.
+> Node's built-in coverage only counts files a test imports, so a new logic module needs its own `tests/js/*.test.js` and a `--test-coverage-include` entry in `package.json`.
+
+**Where things live**
+
+| Path | Contents |
+|---|---|
+| `memphis_it_jobs_2026.sql`, `weekly_delta_*.sql` | Research data from the deep-research agent (baseline + weekly patches) |
+| `taxonomy/*.toml` | Skills and their regex patterns, corridors, macro-sectors, and the curated SQL slices. Edit these to retune classification. |
+| `src/memployers/` | Build pipeline: `database` (build/apply deltas), `enrich` (taxonomy tables), `verify`, `cli` |
+| `tools/crap.py` | CRAP report used by `make crap` |
+| `docs/` | The static site (GitHub Pages) plus the copied DB |
+| `docs/js/` | Browser ES modules, no build step. Data: `db` (sql.js wrappers), `hydrate` (DB → dataset), `logic` (matching, filters, sorts), `format`. UI: `views/*` (one per tab, plus `modals`), `charts`, and the entry point `main`. |
+| `tests/js/`, `tests/e2e/` | `node:test` unit tests for the JS modules; Playwright smoke tests for the site |
 
 ---
 
