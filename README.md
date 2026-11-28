@@ -1,5 +1,7 @@
 # MEMployers 2026 — Greater Memphis IT Employers & Skills Intelligence Hub
 
+[![CI & Pages](https://github.com/bradmontgomery/memployers/actions/workflows/ci.yml/badge.svg)](https://github.com/bradmontgomery/memployers/actions/workflows/ci.yml)
+
 A **100% static-site web application** powered by **in-browser SQLite WebAssembly (`sql.js`)** and hosted at **[https://bradmontgomery.net/memployers](https://bradmontgomery.net/memployers)**.
 
 The primary goal is to let job candidates, career transitioners, and analysts understand **which Greater Memphis employers are hiring for which technical skills**, along with compensation bands, geographic corridors, and residency/hybrid policies.
@@ -57,6 +59,19 @@ make help     # List every target
 | `docs/` | The static site (GitHub Pages) plus the copied DB |
 | `docs/js/` | Browser ES modules, no build step. Data: `db` (sql.js wrappers), `hydrate` (DB → dataset), `logic` (matching, filters, sorts), `format`. UI: `views/*` (one per tab, plus `modals`), `charts`, and the entry point `main`. |
 | `tests/js/`, `tests/e2e/` | `node:test` unit tests for the JS modules; Playwright smoke tests for the site |
+
+## 🚀 CI & Deployment (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | When | What it does |
+|---|---|---|
+| **Lint, test, build** | always | `make clean && make ci`: Python + JS lint, types, tests, CRAP, a fresh DB build from the committed SQL, then Playwright smoke tests. Uploads the Playwright report if anything fails. |
+| **Deploy to GitHub Pages** | pushes to `main` | Publishes the freshly built `docs/` to https://bradmontgomery.net/memployers. |
+
+- **Publishing a weekly delta:** commit `weekly_delta_YYYY_MM_DD.sql` and merge to `main`; CI rebuilds and deploys.
+- **Pinned actions:** every action is pinned to a commit SHA. Dependabot (`.github/dependabot.yml`) proposes weekly updates for actions, npm and uv, waiting 14 days after a release.
+- **Pages setting:** *Settings → Pages → Build and deployment → Source* must be **GitHub Actions**.
 
 ---
 
