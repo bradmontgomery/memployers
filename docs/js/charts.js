@@ -1,44 +1,52 @@
 /**
- * Zero-dependency SVG/HTML charts: skill-employer network, heatmap, bubble plot, salary bands,
+ * Zero-dependency SVG/HTML charts: skill-employer network, heatmap, bubble plot, pay ranges,
  * benchmark comparison and the corridor map. Each `render*` function fills a container element.
+ *
+ * Conventions (from the dataviz rules):
+ * - Colours are CSS custom properties, so light/dark switch without a redraw. SVG presentation
+ *   attributes can't read var(), so colours go in `style`.
+ * - Gridlines are solid hairlines (--grid); text wears text tokens (--ink/--ink-2/--silt), never a
+ *   series colour; identity colour sits on the mark.
+ * - Every interactive mark is focusable, shows its tooltip on focus as well as hover, and opens on
+ *   Enter/Space. Values in tooltips are also readable elsewhere (cards, tables, the inspector).
  */
-import { fmtCurrency, fmtShortK } from "./format.js";
+import { escHtml, fmtCurrency, fmtShortK } from "./format.js";
 import { data as dataAttr } from "./dom.js";
+import { categoryVar, heatStep, niceRange } from "./palette.js";
 
 /** @typedef {import("./types.js").Dataset} Dataset */
+/** @typedef {import("./types.js").Skill} Skill */
 /** @typedef {import("./logic.js").NetworkNode} NetworkNode */
 /**
  * @typedef {object} NetworkLink
  * @property {string} skill_id
  * @property {string} skill_name
- * @property {string} color
+ * @property {string} category
  * @property {string} company_name
  * @property {number} weight
  * @property {number} job_count
  */
 
+// ---------------------------------------------------------------------------
+// Shared pieces: tooltip, focusable marks, axes, legend
+// ---------------------------------------------------------------------------
 
 /**
- * Show the shared tooltip near the pointer, kept inside the viewport.
- * @param {Event} event  a mouse event
+ * Show the shared tooltip near a point, kept inside the viewport.
+ * @param {{clientX: number, clientY: number}} point  a mouse event, or a point from an element's box
  * @param {string} html
  */
-export function showTooltip(event, html) {
-  const evt = /** @type {MouseEvent} */ (event);
+export function showTooltip(point, html) {
   const el = document.getElementById("chart-tooltip");
   if (!el) return;
   el.innerHTML = html;
   el.style.display = "block";
   const pad = 14;
-  let x = evt.clientX + pad;
-  let y = evt.clientY + pad;
   const rect = el.getBoundingClientRect();
-  if (x + rect.width > window.innerWidth - 12) {
-    x = evt.clientX - rect.width - pad;
-  }
-  if (y + rect.height > window.innerHeight - 12) {
-    y = evt.clientY - rect.height - pad;
-  }
+  let x = point.clientX + pad;
+  let y = point.clientY + pad;
+  if (x + rect.width > window.innerWidth - 12) x = point.clientX - rect.width - pad;
+  if (y + rect.height > window.innerHeight - 12) y = point.clientY - rect.height - pad;
   el.style.left = Math.max(8, x) + "px";
   el.style.top = Math.max(8, y) + "px";
 }
@@ -49,7 +57,101 @@ export function hideTooltip() {
 }
 
 /**
- * Whether a network node is the selected one, and how opaque to draw it: nodes not linked to the
+ * @param {string} title
+ * @param {string[]} lines  already-escaped HTML lines
+ * @param {string} [hint]
+ */
+function tip(title, lines, hint = "") {
+  return `<div class="tt-title">${escHtml(title)}</div>${lines.map((l) => `<div>${l}</div>`).join("")}${hint ? `<div class="tt-hint">${escHtml(hint)}</div>` : ""}`;
+}
+
+/**
+ * Hover + keyboard behaviour for one mark: tooltip on hover/focus, `onActivate` on click/Enter/Space.
+ * @param {Element} el
+ * @param {() => string} tooltipHtml
+ * @param {(() => void) | null} onActivate
+ */
+function bindMark(el, tooltipHtml, onActivate) {
+  el.addEventListener("mouseenter", (e) => showTooltip(/** @type {MouseEvent} */ (e), tooltipHtml()));
+  el.addEventListener("mousemove", (e) => showTooltip(/** @type {MouseEvent} */ (e), tooltipHtml()));
+  el.addEventListener("mouseleave", hideTooltip);
+  el.addEventListener("focus", () => {
+    const r = el.getBoundingClientRect();
+    showTooltip({ clientX: r.right, clientY: r.top }, tooltipHtml());
+  });
+  el.addEventListener("blur", hideTooltip);
+  if (!onActivate) return;
+  el.addEventListener("click", () => {
+    hideTooltip();
+    onActivate();
+  });
+  el.addEventListener("keydown", (e) => {
+    const key = /** @type {KeyboardEvent} */ (e).key;
+    if (key !== "Enter" && key !== " ") return;
+    e.preventDefault();
+    hideTooltip();
+    onActivate();
+  });
+}
+
+/**
+ * Attributes that make an SVG group behave like a button for keyboard and screen-reader users.
+ * @param {string} label
+ */
+function focusable(label) {
+  return `tabindex="0" role="button" aria-label="${escHtml(label)}"`;
+}
+
+/**
+ * Vertical gridlines with $ labels along the bottom.
+ * @param {(v: number) => number} x
+ * @param {number[]} ticks
+ * @param {number} top
+ * @param {number} bottom
+ */
+function payGridX(x, ticks, top, bottom) {
+  return ticks
+    .map(
+      (v) => `
+      <line x1="${x(v)}" y1="${top}" x2="${x(v)}" y2="${bottom}" style="stroke:var(--grid)" stroke-width="1" />
+      <text x="${x(v)}" y="${bottom + 18}" text-anchor="middle" style="fill:var(--silt)" font-size="13">${fmtShortK(v)}</text>`
+    )
+    .join("");
+}
+
+/**
+ * @param {number} lo
+ * @param {number} hi
+ * @param {number} step
+ */
+function ticksBetween(lo, hi, step) {
+  /** @type {number[]} */
+  const out = [];
+  for (let v = lo; v <= hi; v += step) out.push(v);
+  return out;
+}
+
+/**
+ * An HTML legend of skill categories (always shown when a chart colours by category).
+ * @param {string[]} categories
+ */
+function categoryLegend(categories) {
+  return `<div class="legend">${categories
+    .map((c) => `<span><span class="dot" style="--dot:${categoryVar(categories, c)}"></span>${escHtml(c)}</span>`)
+    .join("")}</div>`;
+}
+
+/** @param {string} s */
+function truncate(s, n = 28) {
+  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Skill <-> employer network
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a node is the selected one, and how opaque to draw it: nodes not linked to the
  * selection fade out.
  * @param {NetworkNode | null} activeNode
  * @param {"skill" | "company"} kind
@@ -64,723 +166,533 @@ function networkNodeState(activeNode, kind, id, links) {
       ? l.skill_id === id && l.company_name === activeNode.id
       : l.company_name === id && l.skill_id === activeNode.id;
   const isConnected = isSelected || (activeNode.type !== kind && links.some(linked));
-  return { isSelected, op: isConnected ? 1 : 0.28 };
+  return { isSelected, op: isConnected ? 1 : 0.25 };
 }
 
 /**
+ * A node: a 12px invisible hit target, then the mark with a 2px surface ring.
  * @param {number} r
- * @param {string} fill
+ * @param {string} fill  CSS colour
  * @param {boolean} isSelected
  */
 function networkNodeCircle(r, fill, isSelected) {
-  return `<circle r="${isSelected ? r + 3 : r}" fill="${fill}" stroke="${isSelected ? '#fff' : 'rgba(255,255,255,0.25)'}" stroke-width="${isSelected ? 2.5 : 1}" />`;
+  const ring = isSelected ? "stroke:var(--ink);stroke-width:3" : "stroke:var(--surface);stroke-width:2";
+  return `<circle r="14" style="fill:transparent" /><circle r="${r}" style="fill:${fill};${ring}" />`;
 }
 
-// ---------------------------------------------------------------------------
-// 1. INTERACTIVE BIPARTITE SKILL <-> EMPLOYER NETWORK / ALLUVIAL GRAPH
-// ---------------------------------------------------------------------------
+/**
+ * The top skills (in the chosen category), and the employers that use them most.
+ * @param {Dataset} data
+ * @param {string} category
+ */
+function networkModel(data, category) {
+  const skills = data.skills.filter((s) => s.job_count > 0 && (category === "ALL" || s.category === category)).slice(0, 18);
+  const skillIds = new Set(skills.map((s) => s.id));
+  const scored = data.companies
+    .map((c) => ({ company: c, weight: c.skills.filter((sk) => skillIds.has(sk.id)).reduce((n, sk) => n + Math.max(1, sk.job_count), 0) }))
+    .filter((x) => x.weight > 0)
+    .sort((a, b) => b.weight - a.weight || (b.company.local_tech_roles_est || 0) - (a.company.local_tech_roles_est || 0))
+    .slice(0, 18)
+    .map((x) => x.company);
+  const compNames = new Set(scored.map((c) => c.company_name));
+  /** @type {NetworkLink[]} */
+  const links = skills.flatMap((sk) =>
+    sk.companies
+      .filter((c) => compNames.has(c.company_name))
+      .map((c) => ({ skill_id: sk.id, skill_name: sk.name, category: sk.category, company_name: c.company_name, weight: Math.max(1, c.job_count), job_count: c.job_count }))
+  );
+  return { skills, companies: scored, links };
+}
+
+/**
+ * @param {NetworkLink} lnk
+ * @param {NetworkNode | null} activeNode
+ */
+function linkOpacity(lnk, activeNode) {
+  if (!activeNode) return 0.35;
+  const hit = activeNode.type === "skill" ? lnk.skill_id === activeNode.id : lnk.company_name === activeNode.id;
+  return hit ? 0.85 : 0.05;
+}
+
 /**
  * Bipartite graph: top skills (left) linked to the employers that use them (right).
+ * Link colour follows the skill's category; employer nodes are neutral.
  * @param {HTMLElement} container
  * @param {Dataset} data
  * @param {{category: string, activeNode: NetworkNode | null}} options
  * @param {{onNodeClick: (node: NetworkNode) => void, onLinkClick: (skillId: string, companyName: string) => void}} callbacks
  */
 export function renderSkillEmployerNetwork(container, data, options, callbacks) {
-  if (!container) return;
-  const categoryFilter = (options && options.category) || "ALL";
-  const activeNode = (options && options.activeNode) || null; // { type: 'skill'|'company', id: ... }
-
-  // Filter skills
-  let skills = data.skills.filter((s) => s.job_count > 0);
-  if (categoryFilter !== "ALL") {
-    skills = skills.filter((s) => s.category === categoryFilter);
-  }
-  skills = skills.slice(0, 18);
-  const skillIds = new Set(skills.map((s) => s.id));
-
-  // Find top companies connected to these skills
-  const compScores = new Map();
-  data.companies.forEach((c) => {
-    let weight = 0;
-    c.skills.forEach((sk) => {
-      if (skillIds.has(sk.id)) {
-        weight += Math.max(1, sk.job_count);
-      }
-    });
-    if (weight > 0) {
-      compScores.set(c.company_name, { company: c, weight });
-    }
-  });
-
-  const topCompanies = Array.from(compScores.values())
-    .sort((a, b) => b.weight - a.weight || b.company.local_tech_roles_est - a.company.local_tech_roles_est)
-    .slice(0, 18)
-    .map((x) => x.company);
-
-  const compNames = new Set(topCompanies.map((c) => c.company_name));
-
-  // Build links between skills and topCompanies
-  /** @type {NetworkLink[]} */
-  const links = [];
-  skills.forEach((sk) => {
-    sk.companies.forEach((c) => {
-      if (compNames.has(c.company_name)) {
-        links.push({
-          skill_id: sk.id,
-          skill_name: sk.name,
-          color: sk.color,
-          company_name: c.company_name,
-          weight: Math.max(1, c.job_count),
-          job_count: c.job_count
-        });
-      }
-    });
-  });
+  const activeNode = options.activeNode;
+  const cats = Object.keys(data.skill_categories);
+  const { skills, companies, links } = networkModel(data, options.category || "ALL");
 
   const width = 980;
-  const rowCount = Math.max(skills.length, topCompanies.length, 10);
-  const height = Math.max(500, rowCount * 31 + 60);
-  const leftX = 250;
-  const rightX = width - 270;
+  const height = Math.max(480, Math.max(skills.length, companies.length, 10) * 32 + 50);
+  const leftX = 260;
+  const rightX = width - 280;
+  const skillStep = (height - 50) / Math.max(1, skills.length);
+  const compStep = (height - 50) / Math.max(1, companies.length);
+  const skillY = new Map(skills.map((sk, i) => [sk.id, 40 + i * skillStep + skillStep / 2]));
+  const compY = new Map(companies.map((c, i) => [c.company_name, 40 + i * compStep + compStep / 2]));
 
-  const skillStep = (height - 60) / Math.max(1, skills.length);
-  const compStep = (height - 60) / Math.max(1, topCompanies.length);
+  const paths = links
+    .map((lnk, idx) => {
+      const sy = /** @type {number} */ (skillY.get(lnk.skill_id));
+      const cy = /** @type {number} */ (compY.get(lnk.company_name));
+      const c1 = leftX + (rightX - leftX) * 0.42;
+      const c2 = leftX + (rightX - leftX) * 0.58;
+      const w = Math.min(6, 1.5 + lnk.weight);
+      return `<path class="net-link" data-idx="${idx}" d="M ${leftX} ${sy} C ${c1} ${sy}, ${c2} ${cy}, ${rightX} ${cy}" fill="none" style="stroke:${categoryVar(cats, lnk.category)};stroke-opacity:${linkOpacity(lnk, activeNode)};stroke-width:${w};cursor:pointer" />`;
+    })
+    .join("");
 
-  const skillPos = new Map();
-  skills.forEach((sk, idx) => {
-    skillPos.set(sk.id, {
-      x: leftX,
-      y: 35 + idx * skillStep + skillStep / 2,
-      skill: sk
-    });
-  });
+  const skillNodes = skills
+    .map((sk) => {
+      const { isSelected, op } = networkNodeState(activeNode, "skill", sk.id, links);
+      const r = Math.min(10, 5 + Math.sqrt(sk.job_count));
+      return `
+      <g class="net-skill-node" data-id="${escHtml(sk.id)}" transform="translate(${leftX}, ${skillY.get(sk.id)})" style="cursor:pointer;opacity:${op}" ${focusable(`${sk.name}: ${sk.job_count} open roles at ${sk.total_company_count} employers`)}>
+        ${networkNodeCircle(r, categoryVar(cats, sk.category), isSelected)}
+        <text x="-18" y="5" text-anchor="end" style="fill:var(--ink)" font-size="14" font-weight="${isSelected ? 700 : 400}">${escHtml(truncate(sk.name, 30))}</text>
+      </g>`;
+    })
+    .join("");
 
-  const compPos = new Map();
-  topCompanies.forEach((c, idx) => {
-    compPos.set(c.company_name, {
-      x: rightX,
-      y: 35 + idx * compStep + compStep / 2,
-      company: c
-    });
-  });
-
-  let svgPaths = "";
-  links.forEach((lnk, idx) => {
-    const sp = skillPos.get(lnk.skill_id);
-    const cp = compPos.get(lnk.company_name);
-    if (!sp || !cp) return;
-
-    let isHighlighted = true;
-    if (activeNode) {
-      if (activeNode.type === "skill") {
-        isHighlighted = lnk.skill_id === activeNode.id;
-      } else if (activeNode.type === "company") {
-        isHighlighted = lnk.company_name === activeNode.id;
-      }
-    }
-
-    const opacity = activeNode ? (isHighlighted ? 0.82 : 0.06) : 0.34;
-    const strokeW = Math.min(8, 1.5 + lnk.weight * 1.4);
-    const cX1 = sp.x + (cp.x - sp.x) * 0.42;
-    const cX2 = sp.x + (cp.x - sp.x) * 0.58;
-    const d = `M ${sp.x} ${sp.y} C ${cX1} ${sp.y}, ${cX2} ${cp.y}, ${cp.x} ${cp.y}`;
-
-    svgPaths += `<path class="net-link" data-idx="${idx}" d="${d}" fill="none" stroke="${lnk.color}" stroke-width="${strokeW}" stroke-opacity="${opacity}" style="cursor:pointer; transition: stroke-opacity 0.2s;" />`;
-  });
-
-  let skillNodesSvg = "";
-  skills.forEach((sk) => {
-    const pos = skillPos.get(sk.id);
-    const { isSelected, op } = networkNodeState(activeNode, "skill", sk.id, links);
-    const r = Math.min(11, 5 + Math.sqrt(sk.job_count) * 1.4);
-
-    skillNodesSvg += `
-      <g class="net-skill-node" data-id="${sk.id}" transform="translate(${pos.x}, ${pos.y})" style="cursor:pointer; opacity:${op};">
-        ${networkNodeCircle(r, sk.color, isSelected)}
-        <text x="-16" y="4" text-anchor="end" fill="currentColor" font-size="12" font-weight="${isSelected ? '700' : '600'}">${sk.name}</text>
-        <text x="14" y="4" text-anchor="start" fill="${sk.color}" font-size="10.5" font-weight="700">${sk.job_count}r / ${sk.total_company_count}c</text>
-      </g>
-    `;
-  });
-
-  let compNodesSvg = "";
-  topCompanies.forEach((c) => {
-    const pos = compPos.get(c.company_name);
-    const { isSelected, op } = networkNodeState(activeNode, "company", c.company_name, links);
-    const r = Math.min(11, 5 + Math.sqrt(c.local_tech_roles_est || 1) * 1.1);
-    const label = c.company_name.length > 30 ? c.company_name.slice(0, 28) + "…" : c.company_name;
-
-    compNodesSvg += `
-      <g class="net-comp-node" data-name="${c.company_name.replace(/"/g, '&quot;')}" transform="translate(${pos.x}, ${pos.y})" style="cursor:pointer; opacity:${op};">
-        ${networkNodeCircle(r, c.macro_sector_color, isSelected)}
-        <text x="16" y="4" text-anchor="start" fill="currentColor" font-size="12" font-weight="${isSelected ? '700' : '600'}">${label}</text>
-        <text x="-14" y="4" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-weight="600">${c.cataloged_jobs_count} roles</text>
-      </g>
-    `;
-  });
+  const compNodes = companies
+    .map((c) => {
+      const { isSelected, op } = networkNodeState(activeNode, "company", c.company_name, links);
+      const r = Math.min(10, 5 + Math.sqrt(c.cataloged_jobs_count || 1));
+      return `
+      <g class="net-comp-node" data-name="${escHtml(c.company_name)}" transform="translate(${rightX}, ${compY.get(c.company_name)})" style="cursor:pointer;opacity:${op}" ${focusable(`${c.company_name}: ${c.cataloged_jobs_count} open roles`)}>
+        ${networkNodeCircle(r, "var(--ink-2)", isSelected)}
+        <text x="18" y="5" style="fill:var(--ink)" font-size="14" font-weight="${isSelected ? 700 : 400}">${escHtml(truncate(c.company_name, 30))}</text>
+      </g>`;
+    })
+    .join("");
 
   container.innerHTML = `
-    <div class="svg-chart-container">
-      <svg viewBox="0 0 ${width} ${height}" style="color: var(--text-primary); min-width: 720px;">
-        <text x="${leftX - 16}" y="18" text-anchor="end" fill="var(--text-muted)" font-size="11" font-weight="700" letter-spacing="0.06em">TECHNICAL SKILLS (CLICK TO ISOLATE)</text>
-        <text x="${rightX + 16}" y="18" text-anchor="start" fill="var(--text-muted)" font-size="11" font-weight="700" letter-spacing="0.06em">HIRING MEMPHIS EMPLOYERS (CLICK TO ISOLATE)</text>
-        <g class="links-layer">${svgPaths}</g>
-        <g class="skills-layer">${skillNodesSvg}</g>
-        <g class="companies-layer">${compNodesSvg}</g>
+    ${categoryLegend(cats)}
+    <div class="svg-chart-container chart-scroll">
+      <svg viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="Skills linked to the employers that use them">
+        <text x="${leftX - 18}" y="18" text-anchor="end" style="fill:var(--silt)" font-size="13" font-weight="700">Skill</text>
+        <text x="${rightX + 18}" y="18" style="fill:var(--silt)" font-size="13" font-weight="700">Employer</text>
+        <g>${paths}</g><g>${skillNodes}</g><g>${compNodes}</g>
       </svg>
-    </div>
-  `;
+    </div>`;
 
-  // Bind events
+  bindNetwork(container, data, links, callbacks);
+}
+
+/**
+ * @param {HTMLElement} container
+ * @param {Dataset} data
+ * @param {NetworkLink[]} links
+ * @param {{onNodeClick: (node: NetworkNode) => void, onLinkClick: (skillId: string, companyName: string) => void}} callbacks
+ */
+function bindNetwork(container, data, links, callbacks) {
   container.querySelectorAll(".net-skill-node").forEach((el) => {
-    const sid = dataAttr(el, "id");
-    const sk = /** @type {import("./types.js").Skill} */ (data.skills.find((s) => s.id === sid));
-    el.addEventListener("mouseenter", (e) => {
-      if (!sk) return;
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${sk.color};margin-bottom:3px;">${sk.name}</div>
-         <div>Category: <b>${sk.category}</b></div>
-         <div>Verified Postings: <b>${sk.job_count}</b> | Hiring Companies: <b>${sk.total_company_count}</b></div>
-         <div>Avg Midpoint Salary: <b>${fmtCurrency(sk.avg_salary_usd)}</b></div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to isolate employers hiring for this skill</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (callbacks && callbacks.onNodeClick) {
-        callbacks.onNodeClick({ type: "skill", id: sid });
-      }
-    });
+    const sk = /** @type {Skill} */ (data.skills.find((s) => s.id === dataAttr(el, "id")));
+    bindMark(
+      el,
+      () => tip(sk.name, [escHtml(sk.category), `<b>${sk.job_count}</b> open roles at <b>${sk.total_company_count}</b> employers`, `Average pay ${fmtCurrency(sk.avg_salary_usd)}`], "Select to isolate its employers"),
+      () => callbacks.onNodeClick({ type: "skill", id: sk.id })
+    );
   });
-
   container.querySelectorAll(".net-comp-node").forEach((el) => {
-    const cname = dataAttr(el, "name");
-    const comp = data.companies.find((c) => c.company_name === cname);
-    el.addEventListener("mouseenter", (e) => {
-      if (!comp) return;
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${comp.macro_sector_color};margin-bottom:3px;">${comp.company_name}</div>
-         <div>Sector: <b>${comp.sector}</b></div>
-         <div>Corridor: <b>${comp.sub_market_corridor}</b></div>
-         <div>Verified IT Roles: <b>${comp.cataloged_jobs_count}</b> | Est. Local Tech: <b>${comp.local_tech_roles_est}</b></div>
-         <div>Skills Identified: <b>${comp.skills.length}</b></div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to isolate this employer's skill stack</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (callbacks && callbacks.onNodeClick) {
-        callbacks.onNodeClick({ type: "company", id: cname });
-      }
-    });
+    const name = dataAttr(el, "name");
+    const comp = /** @type {import("./types.js").Company} */ (data.companies.find((c) => c.company_name === name));
+    bindMark(
+      el,
+      () => tip(comp.company_name, [escHtml(comp.sector), escHtml(comp.sub_market_corridor), `<b>${comp.cataloged_jobs_count}</b> open roles · <b>${comp.skills.length}</b> skills`], "Select to isolate its skills"),
+      () => callbacks.onNodeClick({ type: "company", id: name })
+    );
   });
-
   container.querySelectorAll(".net-link").forEach((el) => {
-    const idx = parseInt(dataAttr(el, "idx"), 10);
-    const lnk = links[idx];
-    el.addEventListener("mouseenter", (e) => {
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${lnk.color};">${lnk.skill_name} ↔ ${lnk.company_name}</div>
-         <div>${lnk.job_count > 0 ? `<b>${lnk.job_count}</b> verified job posting(s)` : "Identified in Company Tech Stack Intelligence"}</div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to view matching roles</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (callbacks && callbacks.onLinkClick) {
-        callbacks.onLinkClick(lnk.skill_id, lnk.company_name);
-      }
-    });
+    const lnk = links[parseInt(dataAttr(el, "idx"), 10)];
+    bindMark(
+      el,
+      () => tip(`${lnk.skill_name} at ${lnk.company_name}`, [lnk.job_count > 0 ? `<b>${lnk.job_count}</b> open roles` : "In the employer's known stack; no open role"], "Select to see the roles"),
+      () => callbacks.onLinkClick(lnk.skill_id, lnk.company_name)
+    );
   });
 }
 
 // ---------------------------------------------------------------------------
-// 2. SKILL x TOP EMPLOYER HEATMAP MATRIX
+// 2. Skill x top employer heatmap (one-hue sequential scale, see .hm-1..5 in styles.css)
 // ---------------------------------------------------------------------------
+
 /**
- * Skill x top-employer matrix of active role counts (• = in the stack per research notes).
+ * @param {Skill} sk
+ * @param {import("./types.js").Company} emp
+ */
+function heatCell(sk, emp) {
+  const match = emp.skills.find((s) => s.id === sk.id);
+  const n = match ? match.job_count : 0;
+  const attrs = `data-skill="${escHtml(sk.id)}" data-comp="${escHtml(emp.company_name)}" data-count="${n}"`;
+  if (n > 0) {
+    return `<td class="hm-cell hm-${heatStep(n)}" ${attrs} tabindex="0" aria-label="${escHtml(`${sk.name} at ${emp.company_name}: ${n} open roles`)}">${n}</td>`;
+  }
+  if (match) {
+    return `<td class="hm-cell hm-note" ${attrs} tabindex="0" aria-label="${escHtml(`${sk.name} at ${emp.company_name}: in stack, no open role`)}">•</td>`;
+  }
+  return `<td class="hm-empty"></td>`;
+}
+
+/**
+ * Skill x top-employer matrix of open-role counts (• = in the stack, no open role).
  * @param {HTMLElement} container
  * @param {Dataset} data
  * @param {{onCellClick: (skillId: string, companyName: string) => void, onSkillClick: (skillId: string) => void, onCompanyClick: (companyName: string) => void}} callbacks
  */
 export function renderSkillEmployerHeatmap(container, data, callbacks) {
-  if (!container) return;
+  const cats = Object.keys(data.skill_categories);
   const topSkills = data.skills.filter((s) => s.job_count > 0).slice(0, 20);
   const topEmployers = data.companies
     .filter((c) => !c.is_watchlist_only && c.cataloged_jobs_count > 0)
     .sort((a, b) => b.cataloged_jobs_count - a.cataloged_jobs_count || (b.local_tech_roles_est || 0) - (a.local_tech_roles_est || 0))
     .slice(0, 22);
 
-  let thead = `<thead><tr><th style="position:sticky;left:0;z-index:4;background:var(--bg-secondary);text-align:left;min-width:215px;">Canonical Skill \\ Top Employer</th>`;
-  topEmployers.forEach((emp) => {
-    const shortEmp = emp.company_name.length > 22 ? emp.company_name.slice(0, 20) + "…" : emp.company_name;
-    thead += `<th class="col-header" data-comp="${emp.company_name.replace(/"/g, '&quot;')}" style="cursor:pointer;" title="Click to inspect ${emp.company_name}">${shortEmp}</th>`;
-  });
-  thead += `</tr></thead>`;
+  const thead = `<thead><tr><th class="corner" scope="col">Skill</th>${topEmployers
+    .map((emp) => `<th class="col-header" scope="col" data-comp="${escHtml(emp.company_name)}" tabindex="0" title="${escHtml(emp.company_name)}">${escHtml(truncate(emp.company_name, 22))}</th>`)
+    .join("")}</tr></thead>`;
+  const tbody = `<tbody>${topSkills
+    .map(
+      (sk) => `<tr>
+        <th class="row-header" scope="row" data-skill="${escHtml(sk.id)}" tabindex="0"><span class="dot" style="--dot:${categoryVar(cats, sk.category)}"></span>${escHtml(sk.name)} <span class="muted num">${sk.job_count}</span></th>
+        ${topEmployers.map((emp) => heatCell(sk, emp)).join("")}
+      </tr>`
+    )
+    .join("")}</tbody>`;
+  const steps = [1, 2, 3, 4, 5].map((n) => `<span><span class="swatch hm-${n}"></span>${n === 5 ? "5+" : n}</span>`).join("");
 
-  let tbody = `<tbody>`;
-  topSkills.forEach((sk) => {
-    tbody += `<tr>
-      <td class="row-header" data-skill="${sk.id}" title="Click to filter by ${sk.name}">
-        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${sk.color};margin-right:6px;"></span>
-        ${sk.name}
-        <span style="float:right;color:var(--text-muted);font-size:10.5px;margin-left:6px;">${sk.job_count}</span>
-      </td>`;
-
-    topEmployers.forEach((emp) => {
-      const match = emp.skills.find((s) => s.id === sk.id);
-      const jCount = match ? match.job_count : 0;
-      const fromNotes = match && match.from_notes && jCount === 0;
-
-      let bg = "transparent";
-      let text = "";
-      let textColor = "var(--text-primary)";
-
-      if (jCount > 0) {
-        const alpha = Math.min(0.92, 0.25 + jCount * 0.22);
-        bg = hexToRgba(sk.color, alpha);
-        text = String(jCount);
-        textColor = "#ffffff";
-      } else if (fromNotes) {
-        bg = hexToRgba(sk.color, 0.14);
-        text = "•";
-        textColor = sk.color;
-      }
-
-      tbody += `<td class="hm-cell" data-skill="${sk.id}" data-comp="${emp.company_name.replace(/"/g, '&quot;')}" data-count="${jCount}" data-notes="${fromNotes ? '1' : '0'}" style="background:${bg};color:${textColor};">${text}</td>`;
-    });
-    tbody += `</tr>`;
-  });
-  tbody += `</tbody>`;
-
-  container.innerHTML = `<div class="heatmap-wrapper"><table class="heatmap-table">${thead}${tbody}</table></div>`;
+  container.innerHTML = `
+    <div class="legend">Open roles: ${steps}<span><span class="swatch hm-note">•</span>in stack, none open</span></div>
+    <div class="heatmap-wrapper"><table class="heatmap-table">${thead}${tbody}</table></div>`;
 
   container.querySelectorAll(".hm-cell").forEach((cell) => {
     const sid = dataAttr(cell, "skill");
     const cname = dataAttr(cell, "comp");
-    const cnt = parseInt(dataAttr(cell, "count"), 10);
-    const notes = dataAttr(cell, "notes") === "1";
-    const sk = /** @type {import("./types.js").Skill} */ (data.skills.find((s) => s.id === sid));
-
-    cell.addEventListener("mouseenter", (e) => {
-      if (cnt === 0 && !notes) return;
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${sk.color};">${cname}</div>
-         <div>Skill: <b>${sk.name}</b></div>
-         <div>${cnt > 0 ? `<b>${cnt}</b> verified 2026 job posting(s)` : "Cited in Company Tech Stack Intelligence"}</div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to inspect company & roles</div>`
-      );
-    });
-    cell.addEventListener("mouseleave", hideTooltip);
-    cell.addEventListener("click", () => {
-      hideTooltip();
-      if ((cnt > 0 || notes) && callbacks && callbacks.onCellClick) {
-        callbacks.onCellClick(sid, cname);
-      }
-    });
+    const n = parseInt(dataAttr(cell, "count"), 10);
+    const sk = /** @type {Skill} */ (data.skills.find((s) => s.id === sid));
+    bindMark(
+      cell,
+      () => tip(cname, [escHtml(sk.name), n > 0 ? `<b>${n}</b> open roles` : "In the employer's known stack; no open role"], "Select for details"),
+      () => callbacks.onCellClick(sid, cname)
+    );
   });
+  container.querySelectorAll(".row-header").forEach((el) => bindKeyActivate(el, () => callbacks.onSkillClick(dataAttr(el, "skill"))));
+  container.querySelectorAll(".col-header").forEach((el) => bindKeyActivate(el, () => callbacks.onCompanyClick(dataAttr(el, "comp"))));
+}
 
-  container.querySelectorAll("td.row-header").forEach((el) => {
-    el.addEventListener("click", () => {
-      const sid = dataAttr(el, "skill");
-      if (callbacks && callbacks.onSkillClick) callbacks.onSkillClick(sid);
-    });
-  });
-
-  container.querySelectorAll("th.col-header").forEach((el) => {
-    el.addEventListener("click", () => {
-      const cname = dataAttr(el, "comp");
-      if (callbacks && callbacks.onCompanyClick) callbacks.onCompanyClick(cname);
-    });
+/**
+ * Click or Enter/Space runs `fn` (for headers that have no tooltip).
+ * @param {Element} el
+ * @param {() => void} fn
+ */
+function bindKeyActivate(el, fn) {
+  el.addEventListener("click", fn);
+  el.addEventListener("keydown", (e) => {
+    const key = /** @type {KeyboardEvent} */ (e).key;
+    if (key === "Enter" || key === " ") {
+      e.preventDefault();
+      fn();
+    }
   });
 }
 
 // ---------------------------------------------------------------------------
-// 3. SKILL DEMAND vs. COMPENSATION BUBBLE PLOT
+// 3. Demand vs. pay bubble plot
 // ---------------------------------------------------------------------------
+
+/** @param {Skill} sk */
+const bubbleRadius = (sk) => Math.max(5, Math.min(20, 3 + Math.sqrt(sk.job_count) * 3));
+
+/** @param {Skill} sk */
+const bubbleLabel = (sk) => sk.name.split(/[,&(]/)[0].trim();
+
 /**
- * Skills plotted by employer count (x) against average pay (y); bubble size is job count.
+ * Rectangles overlap?
+ * @param {number[]} a  [x0, y0, x1, y1]
+ * @param {number[]} b
+ */
+const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Direct-label the busiest skills. A label sits above its bubble and is skipped when its box
+ * would hit another label or another bubble. Unlabelled bubbles are named on hover/focus.
+ * @param {Skill[]} skills
+ * @param {(sk: Skill) => [number, number]} pos
+ * @returns {Map<string, [number, number]>}  skill id -> label anchor (x, baseline y)
+ */
+function pickBubbleLabels(skills, pos) {
+  const circles = skills.map((sk) => {
+    const [cx, cy] = pos(sk);
+    const r = bubbleRadius(sk);
+    return { id: sk.id, box: [cx - r, cy - r, cx + r, cy + r] };
+  });
+  /** @type {number[][]} */
+  const placed = [];
+  /** @type {Map<string, [number, number]>} */
+  const out = new Map();
+  for (const sk of [...skills].sort((a, b) => b.job_count - a.job_count).slice(0, 12)) {
+    const [cx, cy] = pos(sk);
+    const baseline = cy - bubbleRadius(sk) - 6;
+    const halfW = bubbleLabel(sk).length * 3.6 + 2;
+    const box = [cx - halfW, baseline - 12, cx + halfW, baseline + 3];
+    const hitsCircle = circles.some((c) => c.id !== sk.id && overlaps(box, c.box));
+    if (hitsCircle || placed.some((p) => overlaps(box, p))) continue;
+    placed.push(box);
+    out.set(sk.id, [cx, baseline]);
+  }
+  return out;
+}
+
+/**
+ * Skills plotted by employer count (x) against average pay (y); bubble area tracks open roles.
+ * The busiest skills are labelled directly; the rest are named on hover/focus and in the catalog.
  * @param {HTMLElement} container
  * @param {Dataset} data
  * @param {{onSkillClick: (skillId: string) => void}} callbacks
  */
 export function renderSkillBubblePlot(container, data, callbacks) {
-  if (!container) return;
-  const skillsWithPay = data.skills.filter((s) => s.avg_salary_usd && s.job_count > 0);
+  const cats = Object.keys(data.skill_categories);
+  const skills = data.skills.filter((s) => s.avg_salary_usd && s.job_count > 0);
   const width = 820;
-  const height = 430;
-  const pad = { top: 30, right: 40, bottom: 52, left: 72 };
+  const height = 440;
+  const pad = { top: 40, right: 32, bottom: 56, left: 72 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const maxComp = Math.max(18, ...skillsWithPay.map((s) => s.total_company_count)) + 1;
-  const minSal = 50000;
-  const maxSal = 190000;
+  const [minSal, maxSal] = niceRange(skills.map((s) => /** @type {number} */ (s.avg_salary_usd)), 25000);
+  const maxComp = Math.max(5, ...skills.map((s) => s.total_company_count)) + 1;
+  const x = (/** @type {number} */ v) => pad.left + (v / maxComp) * plotW;
+  const y = (/** @type {number} */ v) => pad.top + plotH - ((v - minSal) / (maxSal - minSal)) * plotH;
 
-  const xScale = (/** @type {number} */ val) => pad.left + (val / maxComp) * plotW;
-  const yScale = (/** @type {number} */ val) => pad.top + plotH - ((val - minSal) / (maxSal - minSal)) * plotH;
+  const yGrid = ticksBetween(minSal, maxSal, 25000)
+    .map((s) => `<line x1="${pad.left}" y1="${y(s)}" x2="${width - pad.right}" y2="${y(s)}" style="stroke:var(--grid)" />
+      <text x="${pad.left - 10}" y="${y(s) + 5}" text-anchor="end" style="fill:var(--silt)" font-size="13">${fmtShortK(s)}</text>`)
+    .join("");
+  const xStep = maxComp > 20 ? 5 : 2;
+  const xGrid = ticksBetween(0, maxComp, xStep)
+    .map((c) => `<text x="${x(c)}" y="${height - pad.bottom + 20}" text-anchor="middle" style="fill:var(--silt)" font-size="13">${c}</text>`)
+    .join("");
+  const median = data.kpis.median_salary_usd;
+  const medianLine = median
+    ? `<line x1="${pad.left}" y1="${y(median)}" x2="${width - pad.right}" y2="${y(median)}" style="stroke:var(--ink-2)" stroke-width="1" />
+       <text x="${pad.left + 6}" y="${y(median) - 6}" style="fill:var(--ink-2);paint-order:stroke;stroke:var(--surface);stroke-width:4px" font-size="13">Median pay, all roles: ${fmtShortK(median)}</text>`
+    : "";
 
-  const medSalY = yScale(data.kpis.median_salary_usd || 115000);
-  const midCompX = xScale(8);
-
-  let gridSvg = "";
-  for (let s = 60000; s <= 180000; s += 30000) {
-    const y = yScale(s);
-    gridSvg += `
-      <line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="var(--border-color)" stroke-dasharray="3,3" />
-      <text x="${pad.left - 10}" y="${y + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11">${fmtShortK(s)}</text>
-    `;
-  }
-
-  for (let c = 2; c <= maxComp; c += 3) {
-    const x = xScale(c);
-    gridSvg += `
-      <line x1="${x}" y1="${pad.top}" x2="${x}" y2="${height - pad.bottom}" stroke="var(--border-color)" stroke-dasharray="3,3" />
-      <text x="${x}" y="${height - pad.bottom + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="11">${c}</text>
-    `;
-  }
-
-  // Quadrant reference lines
-  gridSvg += `
-    <line x1="${pad.left}" y1="${medSalY}" x2="${width - pad.right}" y2="${medSalY}" stroke="#10b981" stroke-width="1.2" stroke-dasharray="5,4" opacity="0.65" />
-    <text x="${width - pad.right - 6}" y="${medSalY - 6}" text-anchor="end" fill="#10b981" font-size="10.5" font-weight="600">Market Median (${fmtShortK(data.kpis.median_salary_usd)})</text>
-    <line x1="${midCompX}" y1="${pad.top}" x2="${midCompX}" y2="${height - pad.bottom}" stroke="#6366f1" stroke-width="1.2" stroke-dasharray="5,4" opacity="0.5" />
-    <text x="${pad.left + 10}" y="${pad.top + 16}" fill="var(--text-muted)" font-size="10.5" font-weight="600">HIGH-PAY SPECIALIZED</text>
-    <text x="${width - pad.right - 10}" y="${pad.top + 16}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-weight="600">HIGH-PAY &amp; BROAD EMPLOYER DEMAND</text>
-  `;
-
-  let bubblesSvg = "";
-  skillsWithPay.forEach((sk) => {
-    const cx = xScale(sk.total_company_count);
-    const cy = yScale(Math.min(maxSal, Math.max(minSal, /** @type {number} */ (sk.avg_salary_usd))));
-    const r = Math.max(7, Math.min(22, 5 + sk.job_count * 1.05));
-    const shortName = sk.name.split(",")[0].split("&")[0].trim();
-
-    bubblesSvg += `
-      <g class="skill-bubble" data-id="${sk.id}" transform="translate(${cx}, ${cy})" style="cursor:pointer;">
-        <circle r="${r}" fill="${sk.color}" fill-opacity="0.72" stroke="${sk.color}" stroke-width="2" />
-        <text y="${-r - 4}" text-anchor="middle" fill="currentColor" font-size="10.5" font-weight="600">${shortName}</text>
-      </g>
-    `;
-  });
+  /** @param {Skill} sk @returns {[number, number]} */
+  const pos = (sk) => [x(sk.total_company_count), y(/** @type {number} */ (sk.avg_salary_usd))];
+  const labels = pickBubbleLabels(skills, pos);
+  const bubbles = [...skills]
+    .sort((a, b) => b.job_count - a.job_count)
+    .map((sk) => {
+      const r = bubbleRadius(sk);
+      const [cx, cy] = pos(sk);
+      return `<g class="skill-bubble" data-id="${escHtml(sk.id)}" transform="translate(${cx}, ${cy})" style="cursor:pointer" ${focusable(`${sk.name}: ${sk.total_company_count} employers, average pay ${fmtShortK(sk.avg_salary_usd)}, ${sk.job_count} open roles`)}>
+        <circle r="${Math.max(12, r)}" style="fill:transparent" />
+        <circle r="${r}" style="fill:${categoryVar(cats, sk.category)};fill-opacity:0.85;stroke:var(--surface);stroke-width:2" />
+      </g>`;
+    })
+    .join("");
+  const labelLayer = skills
+    .filter((sk) => labels.has(sk.id))
+    .map((sk) => {
+      const [lx, ly] = /** @type {[number, number]} */ (labels.get(sk.id));
+      return `<text x="${lx}" y="${ly}" text-anchor="middle" style="fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none" font-size="13">${escHtml(bubbleLabel(sk))}</text>`;
+    })
+    .join("");
 
   container.innerHTML = `
+    ${categoryLegend(cats)}
     <div class="svg-chart-container">
-      <svg viewBox="0 0 ${width} ${height}" style="color: var(--text-primary);">
-        ${gridSvg}
-        <text x="${pad.left + plotW / 2}" y="${height - 10}" text-anchor="middle" fill="var(--text-secondary)" font-size="12" font-weight="600">Number of Memphis Employers Hiring for Skill →</text>
-        <text transform="translate(18, ${pad.top + plotH / 2}) rotate(-90)" text-anchor="middle" fill="var(--text-secondary)" font-size="12" font-weight="600">Avg Advertised Midpoint Salary ($USD) →</text>
-        ${bubblesSvg}
+      <svg viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="Skills by number of employers and average pay">
+        ${yGrid}${xGrid}
+        <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" style="stroke:var(--axis)" />
+        ${medianLine}
+        <text x="${pad.left + plotW / 2}" y="${height - 12}" text-anchor="middle" style="fill:var(--ink-2)" font-size="13">Employers hiring for the skill</text>
+        <text transform="translate(16, ${pad.top + plotH / 2}) rotate(-90)" text-anchor="middle" style="fill:var(--ink-2)" font-size="13">Average advertised pay (midpoint)</text>
+        ${bubbles}
+        <g aria-hidden="true">${labelLayer}</g>
       </svg>
-    </div>
-  `;
+    </div>`;
 
   container.querySelectorAll(".skill-bubble").forEach((el) => {
-    const sid = dataAttr(el, "id");
-    const sk = /** @type {import("./types.js").Skill} */ (data.skills.find((s) => s.id === sid));
-    el.addEventListener("mouseenter", (e) => {
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${sk.color};">${sk.name}</div>
-         <div>Category: <b>${sk.category}</b></div>
-         <div>Avg Midpoint Salary: <b>${fmtCurrency(sk.avg_salary_usd)}</b> (${fmtShortK(sk.min_salary_usd)} – ${fmtShortK(sk.max_salary_usd)})</div>
-         <div>Hiring Companies: <b>${sk.total_company_count}</b> | Verified Postings: <b>${sk.job_count}</b></div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to filter jobs by this skill</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (callbacks && callbacks.onSkillClick) callbacks.onSkillClick(sid);
-    });
+    const sk = /** @type {Skill} */ (data.skills.find((s) => s.id === dataAttr(el, "id")));
+    bindMark(
+      el,
+      () => tip(sk.name, [escHtml(sk.category), `Average pay <b>${fmtCurrency(sk.avg_salary_usd)}</b> (${fmtShortK(sk.min_salary_usd)} to ${fmtShortK(sk.max_salary_usd)})`, `<b>${sk.total_company_count}</b> employers · <b>${sk.job_count}</b> open roles`], "Select for details"),
+      () => callbacks.onSkillClick(sk.id)
+    );
   });
 }
 
 // ---------------------------------------------------------------------------
-// 4. ROLE CLASSIFICATION SALARY BAND & INDIVIDUAL POSTINGS STRIP PLOT
+// 4. Pay range by role type, with each posting as a dot
 // ---------------------------------------------------------------------------
+
 /**
- * Pay range per role classification, with each posting as a dot.
+ * One colour (--mark): the rows are labelled, so colour carries no identity here.
  * @param {HTMLElement} container
  * @param {Dataset} data
  * @param {{onJobClick: (job: import("./types.js").Job) => void}} callbacks
  */
 export function renderClassificationRangeChart(container, data, callbacks) {
-  if (!container) return;
   const rows = data.views.salary_by_classification;
   const width = 780;
-  const height = 340;
-  const pad = { top: 28, right: 35, bottom: 42, left: 195 };
+  const rowH = 52;
+  const pad = { top: 16, right: 32, bottom: 40, left: 200 };
+  const height = pad.top + pad.bottom + rows.length * rowH;
   const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
+  const [lo, hi] = niceRange(rows.flatMap((r) => [r.lowest_advertised_usd, r.highest_advertised_usd]), 50000);
+  const x = (/** @type {number} */ v) => pad.left + ((v - lo) / (hi - lo)) * plotW;
 
-  const maxSal = 320000;
-  const xScale = (/** @type {number} */ v) => pad.left + (v / maxSal) * plotW;
-  const rowH = plotH / rows.length;
-
-  /** @type {Record<string, string>} */
-  const colors = {
-    "Technical Leadership": "#a855f7",
-    "DevOps / Cloud / SRE": "#06b6d4",
-    "Software Development": "#6366f1",
-    "Architecture / Data / AI": "#ec4899",
-    "Traditional IT": "#10b981",
-    "Tech Support": "#f59e0b"
-  };
-
-  let svg = "";
-  for (let s = 50000; s <= 300000; s += 50000) {
-    const x = xScale(s);
-    svg += `
-      <line x1="${x}" y1="${pad.top}" x2="${x}" y2="${height - pad.bottom}" stroke="var(--border-color)" stroke-dasharray="3,3" />
-      <text x="${x}" y="${height - pad.bottom + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="11">${fmtShortK(s)}</text>
-    `;
-  }
-
-  rows.forEach((r, idx) => {
-    const cy = pad.top + idx * rowH + rowH / 2;
-    const color = colors[r.role_classification] || "#6366f1";
-    const xMin = xScale(r.lowest_advertised_usd);
-    const xAvg = xScale(r.avg_midpoint_usd);
-    const xMax = xScale(r.highest_advertised_usd);
-
-    svg += `
-      <line x1="${pad.left}" y1="${cy}" x2="${width - pad.right}" y2="${cy}" stroke="var(--border-color)" stroke-opacity="0.35" />
-      <text x="${pad.left - 12}" y="${cy - 2}" text-anchor="end" fill="currentColor" font-size="12" font-weight="700">${r.role_classification}</text>
-      <text x="${pad.left - 12}" y="${cy + 13}" text-anchor="end" fill="var(--text-muted)" font-size="10.5">${r.total_postings} roles (${r.pct_of_total_jobs}%)</text>
-      <rect x="${xMin}" y="${cy - 5}" width="${Math.max(4, xMax - xMin)}" height="10" rx="5" fill="${color}" fill-opacity="0.25" stroke="${color}" stroke-width="1.5" />
-    `;
-
-    // Individual jobs with salary in this classification
-    const classJobs = data.jobs.filter(
-      (j) => j.role_classification === r.role_classification && j.annual_mid_usd !== null
-    );
-    classJobs.forEach((j) => {
-      const jx = xScale(/** @type {number} */ (j.annual_mid_usd));
-      svg += `<circle class="class-job-dot" data-job="${j.job_id}" cx="${jx}" cy="${cy}" r="5" fill="${color}" stroke="#fff" stroke-width="1.2" style="cursor:pointer;" />`;
-    });
-
-    // Avg marker diamond
-    svg += `
-      <circle cx="${xAvg}" cy="${cy}" r="7.5" fill="#fff" stroke="${color}" stroke-width="3" />
-      <text x="${xAvg}" y="${cy - 11}" text-anchor="middle" fill="${color}" font-size="10.5" font-weight="700">Avg ${fmtShortK(r.avg_midpoint_usd)}</text>
-    `;
-  });
+  const body = rows
+    .map((r, idx) => {
+      const cy = pad.top + idx * rowH + rowH / 2;
+      const dots = data.jobs
+        .filter((j) => j.role_classification === r.role_classification && j.annual_mid_usd !== null)
+        .map((j) => `<circle class="class-job-dot" data-job="${j.job_id}" cx="${x(/** @type {number} */ (j.annual_mid_usd))}" cy="${cy}" r="4.5" style="fill:var(--mark);stroke:var(--surface);stroke-width:2;cursor:pointer" ${focusable(`${j.job_title} at ${j.company_name}: ${j.raw_compensation}`)} />`)
+        .join("");
+      return `
+        <text x="${pad.left - 12}" y="${cy - 2}" text-anchor="end" style="fill:var(--ink)" font-size="14" font-weight="700">${escHtml(r.role_classification)}</text>
+        <text x="${pad.left - 12}" y="${cy + 15}" text-anchor="end" style="fill:var(--silt)" font-size="13">${r.total_postings} roles</text>
+        <rect x="${x(r.lowest_advertised_usd)}" y="${cy - 6}" width="${Math.max(4, x(r.highest_advertised_usd) - x(r.lowest_advertised_usd))}" height="12" rx="4" style="fill:var(--mark);fill-opacity:0.18" />
+        ${dots}
+        <circle cx="${x(r.avg_midpoint_usd)}" cy="${cy}" r="7" style="fill:var(--surface);stroke:var(--ink);stroke-width:2.5" />
+        <text x="${x(r.avg_midpoint_usd)}" y="${cy - 13}" text-anchor="middle" style="fill:var(--ink-2)" font-size="13">avg ${fmtShortK(r.avg_midpoint_usd)}</text>`;
+    })
+    .join("");
 
   container.innerHTML = `
     <div class="svg-chart-container">
-      <svg viewBox="0 0 ${width} ${height}" style="color: var(--text-primary);">
-        ${svg}
+      <svg viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="Advertised pay range by role type">
+        ${payGridX(x, ticksBetween(lo, hi, 50000), pad.top, height - pad.bottom)}
+        ${body}
       </svg>
-    </div>
-  `;
+    </div>`;
 
   container.querySelectorAll(".class-job-dot").forEach((el) => {
-    const jid = parseInt(dataAttr(el, "job"), 10);
-    const job = data.jobs.find((j) => j.job_id === jid);
-    el.addEventListener("mouseenter", (e) => {
-      if (!job) return;
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:#38bdf8;">${job.job_title}</div>
-         <div>Employer: <b>${job.company_name}</b> (${job.work_mode})</div>
-         <div>Advertised Pay: <b>${job.raw_compensation}</b> (Mid: ${fmtCurrency(job.annual_mid_usd)})</div>
-         <div style="margin-top:3px;font-size:11px;color:#cbd5e1;">Skills: ${job.tech_stack_tags}</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (job && callbacks && callbacks.onJobClick) callbacks.onJobClick(job);
-    });
+    const job = /** @type {import("./types.js").Job} */ (data.jobs.find((j) => j.job_id === parseInt(dataAttr(el, "job"), 10)));
+    bindMark(
+      el,
+      () => tip(job.job_title, [`${escHtml(job.company_name)} · ${escHtml(job.work_mode)}`, `Pay <b>${escHtml(job.raw_compensation)}</b> (midpoint ${fmtCurrency(job.annual_mid_usd)})`], "Select for details"),
+      () => callbacks.onJobClick(job)
+    );
   });
 }
 
 // ---------------------------------------------------------------------------
-// 5. 2026 MEMPHIS SALARY BENCHMARKS CHART
+// 5. Published salary benchmarks
 // ---------------------------------------------------------------------------
+
 /**
- * Published salary benchmarks as low-high bars with the midpoint marked.
+ * Low-to-high range per job title with the midpoint ringed and labelled at the end of the row.
  * @param {HTMLElement} container
  * @param {Dataset} data
  */
 export function renderBenchmarkComparisonChart(container, data) {
-  if (!container) return;
   const bms = data.benchmarks;
   const width = 780;
-  const rowH = 28;
-  const pad = { top: 26, right: 35, bottom: 38, left: 245 };
+  const rowH = 30;
+  const pad = { top: 12, right: 60, bottom: 40, left: 250 };
   const height = pad.top + pad.bottom + bms.length * rowH;
   const plotW = width - pad.left - pad.right;
-  const maxSal = 320000;
-  const xScale = (/** @type {number} */ v) => pad.left + (v / maxSal) * plotW;
+  const [lo, hi] = niceRange(bms.flatMap((b) => [b.low_usd, b.high_usd]), 50000);
+  const x = (/** @type {number} */ v) => pad.left + ((v - lo) / (hi - lo)) * plotW;
 
-  /** @type {Record<string, string>} */
-  const tierColors = {
-    "Executive / Leadership": "#a855f7",
-    "AI, Architecture & Cloud": "#06b6d4",
-    "Core Traditional IT": "#10b981"
-  };
-
-  let svg = "";
-  for (let s = 50000; s <= 300000; s += 50000) {
-    const x = xScale(s);
-    svg += `
-      <line x1="${x}" y1="${pad.top}" x2="${x}" y2="${height - pad.bottom}" stroke="var(--border-color)" stroke-dasharray="3,3" />
-      <text x="${x}" y="${height - pad.bottom + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="11">${fmtShortK(s)}</text>
-    `;
-  }
-
-  bms.forEach((b, idx) => {
-    const cy = pad.top + idx * rowH + rowH / 2;
-    const col = tierColors[b.tier_category] || "#6366f1";
-    const xLow = xScale(b.low_usd);
-    const xMid = xScale(b.mid_usd);
-    const xHigh = xScale(b.high_usd);
-
-    svg += `
-      <g class="bm-row" data-idx="${idx}" style="cursor:pointer;">
-        <text x="${pad.left - 10}" y="${cy + 4}" text-anchor="end" fill="currentColor" font-size="11.5" font-weight="600">${b.role_title}</text>
-        <line x1="${xLow}" y1="${cy}" x2="${xHigh}" y2="${cy}" stroke="${col}" stroke-width="4" stroke-linecap="round" opacity="0.45" />
-        <circle cx="${xLow}" cy="${cy}" r="4" fill="${col}" />
-        <circle cx="${xMid}" cy="${cy}" r="6" fill="#fff" stroke="${col}" stroke-width="2.5" />
-        <circle cx="${xHigh}" cy="${cy}" r="4" fill="${col}" />
-        <text x="${xHigh + 8}" y="${cy + 4}" fill="var(--text-muted)" font-size="10.5" font-family="monospace">${fmtShortK(b.mid_usd)}</text>
-      </g>
-    `;
-  });
+  const body = bms
+    .map((b, idx) => {
+      const cy = pad.top + idx * rowH + rowH / 2;
+      return `
+      <g class="bm-row" data-idx="${idx}" ${focusable(`${b.role_title}: ${fmtShortK(b.low_usd)} to ${fmtShortK(b.high_usd)}, midpoint ${fmtShortK(b.mid_usd)}`)}>
+        <rect x="0" y="${cy - rowH / 2}" width="${width}" height="${rowH}" style="fill:transparent" />
+        <text x="${pad.left - 12}" y="${cy + 5}" text-anchor="end" style="fill:var(--ink)" font-size="13">${escHtml(truncate(b.role_title, 34))}</text>
+        <rect x="${x(b.low_usd)}" y="${cy - 4}" width="${Math.max(4, x(b.high_usd) - x(b.low_usd))}" height="8" rx="4" style="fill:var(--mark);fill-opacity:0.35" />
+        <circle cx="${x(b.mid_usd)}" cy="${cy}" r="5" style="fill:var(--mark);stroke:var(--surface);stroke-width:2" />
+        <text x="${x(b.high_usd) + 8}" y="${cy + 5}" style="fill:var(--ink-2)" font-size="13" class="num">${fmtShortK(b.mid_usd)}</text>
+      </g>`;
+    })
+    .join("");
 
   container.innerHTML = `
     <div class="svg-chart-container">
-      <svg viewBox="0 0 ${width} ${height}" style="color: var(--text-primary);">
-        ${svg}
+      <svg viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="Published salary benchmarks by job title">
+        ${payGridX(x, ticksBetween(lo, hi, 50000), pad.top, height - pad.bottom)}
+        ${body}
       </svg>
-    </div>
-  `;
+    </div>`;
 
   container.querySelectorAll(".bm-row").forEach((el) => {
     const b = bms[parseInt(dataAttr(el, "idx"), 10)];
-    el.addEventListener("mouseenter", (e) => {
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:#38bdf8;">${b.role_title}</div>
-         <div>Tier: <b>${b.tier_category}</b></div>
-         <div>25th Pct (Low): <b>${fmtCurrency(b.low_usd)}</b></div>
-         <div>50th Pct (Midpoint): <b>${fmtCurrency(b.mid_usd)}</b></div>
-         <div>75th+ Pct (High): <b>${fmtCurrency(b.high_usd)}</b></div>
-         <div style="margin-top:3px;font-size:11px;color:#94a3b8;">Source: ${b.benchmark_source}</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
+    bindMark(
+      el,
+      () => tip(b.role_title, [escHtml(b.tier_category), `Low <b>${fmtCurrency(b.low_usd)}</b> · midpoint <b>${fmtCurrency(b.mid_usd)}</b> · high <b>${fmtCurrency(b.high_usd)}</b>`, `Source: ${escHtml(b.benchmark_source)}`]),
+      null
+    );
   });
 }
 
 // ---------------------------------------------------------------------------
-// 6. GREATER MEMPHIS TRI-STATE TECH CORRIDOR INTERACTIVE MAP
+// 6. Corridor map (schematic)
 // ---------------------------------------------------------------------------
+
+const MAP_BACKDROP = `
+  <rect x="0" y="0" width="800" height="470" rx="8" style="fill:var(--well)" />
+  <line x1="225" y1="358" x2="780" y2="358" style="stroke:var(--rule-strong)" stroke-width="1.5" />
+  <text x="770" y="350" text-anchor="end" style="fill:var(--silt)" font-size="13">Tennessee / Mississippi line</text>
+  <path d="M 310 15 C 285 85, 255 150, 235 225 C 215 295, 228 360, 195 460" fill="none" style="stroke:var(--seq-2);stroke-opacity:0.55" stroke-width="14" stroke-linecap="round" />
+  <text transform="translate(214, 150) rotate(-72)" style="fill:var(--ink-2)" font-size="13" font-style="italic">Mississippi River</text>
+  <path d="M 40 215 L 265 245 L 365 235 L 580 190 L 765 135" fill="none" style="stroke:var(--rule-strong)" stroke-width="3" />
+  <text x="760" y="122" text-anchor="end" style="fill:var(--silt)" font-size="13">I-40 east to BlueOval City</text>
+  <ellipse cx="430" cy="265" rx="115" ry="62" fill="none" style="stroke:var(--rule-strong)" stroke-width="3" />
+  <path d="M 495 265 L 665 335" fill="none" style="stroke:var(--rule-strong)" stroke-width="3" />
+  <path d="M 420 55 L 360 240 L 355 325 L 395 435" fill="none" style="stroke:var(--rule-strong)" stroke-width="3" />
+  <text x="40" y="130" style="fill:var(--silt)" font-size="16" font-weight="700">Arkansas</text>
+  <text x="560" y="70" style="fill:var(--silt)" font-size="16" font-weight="700">Tennessee</text>
+  <text x="520" y="448" style="fill:var(--silt)" font-size="16" font-weight="700">Mississippi</text>`;
+
 /**
- * Schematic map of the tech corridors; circle size is employer count.
+ * @param {import("./types.js").Corridor} cg
+ * @param {boolean} isSelected
+ */
+function corridorNode(cg, isSelected) {
+  const r = Math.max(16, Math.min(32, 10 + Math.sqrt(cg.local_tech_roles_est || cg.job_count) * 3));
+  const fill = isSelected ? "fill:var(--accent);stroke:var(--ink);stroke-width:3" : "fill:var(--surface);stroke:var(--accent);stroke-width:2";
+  const ink = isSelected ? "var(--accent-ink)" : "var(--ink)";
+  return `
+    <g class="corridor-map-node" data-id="${escHtml(cg.id)}" transform="translate(${cg.map_x}, ${cg.map_y})" style="cursor:pointer" ${focusable(`${cg.name}: ${cg.job_count} open roles at ${cg.company_count} employers`)} aria-pressed="${isSelected}">
+      <circle r="${r}" style="${fill}" />
+      <text y="6" text-anchor="middle" style="fill:${ink}" font-size="16" font-weight="800">${cg.job_count}</text>
+      <text y="${r + 18}" text-anchor="middle" style="fill:var(--ink);paint-order:stroke;stroke:var(--well);stroke-width:4px" font-size="13" font-weight="${isSelected ? 700 : 400}">${escHtml(cg.short_name)}</text>
+    </g>`;
+}
+
+/**
+ * Schematic map of the tech corridors; the number is open roles, circle size tracks local tech staff.
  * @param {HTMLElement} container
  * @param {Dataset} data
  * @param {string} selectedCorridorId
  * @param {{onCorridorSelect: (corridorId: string) => void}} callbacks
  */
 export function renderMemphisCorridorMap(container, data, selectedCorridorId, callbacks) {
-  if (!container) return;
-  const width = 800;
-  const height = 470;
-
-  let nodesSvg = "";
-  data.corridors.forEach((cg) => {
-    const isSelected = selectedCorridorId === cg.id;
-    const r = Math.max(18, Math.min(36, 12 + Math.sqrt(cg.local_tech_roles_est || cg.job_count) * 3.4));
-    nodesSvg += `
-      <g class="corridor-map-node" data-id="${cg.id}" transform="translate(${cg.map_x}, ${cg.map_y})" style="cursor:pointer;">
-        <circle r="${r + 7}" fill="${cg.color}" fill-opacity="${isSelected ? '0.32' : '0.12'}" stroke="${isSelected ? '#fff' : cg.color}" stroke-width="${isSelected ? 2 : 1}" stroke-dasharray="${isSelected ? 'none' : '3,3'}" />
-        <circle r="${r}" fill="${cg.color}" fill-opacity="0.88" stroke="#fff" stroke-width="${isSelected ? 3 : 1.5}" />
-        <text y="-2" text-anchor="middle" fill="#fff" font-size="12" font-weight="800">${cg.job_count}</text>
-        <text y="10" text-anchor="middle" fill="rgba(255,255,255,0.9)" font-size="9" font-weight="600">roles</text>
-        <rect x="${-cg.short_name.length * 3.6 - 8}" y="${r + 6}" width="${cg.short_name.length * 7.2 + 16}" height="20" rx="5" fill="rgba(15,23,42,0.88)" stroke="${cg.color}" stroke-width="1" />
-        <text y="${r + 19}" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="700">${cg.short_name}</text>
-      </g>
-    `;
-  });
-
   container.innerHTML = `
     <div class="svg-chart-container">
-      <svg viewBox="0 0 ${width} ${height}" style="background: radial-gradient(circle at 48% 50%, rgba(30,41,59,0.55), rgba(11,15,25,0.92)); border-radius: 12px; border: 1px solid var(--border-color);">
-        <!-- State Boundaries & Labels -->
-        <text x="55" y="135" fill="rgba(148,163,184,0.35)" font-size="16" font-weight="800" letter-spacing="0.14em">ARKANSAS</text>
-        <text x="565" y="85" fill="rgba(148,163,184,0.35)" font-size="16" font-weight="800" letter-spacing="0.14em">TENNESSEE (SHELBY CO.)</text>
-        <text x="520" y="445" fill="rgba(148,163,184,0.35)" font-size="16" font-weight="800" letter-spacing="0.14em">MISSISSIPPI (DESOTO / MARSHALL CO.)</text>
-
-        <!-- TN / MS State Line -->
-        <line x1="225" y1="358" x2="780" y2="358" stroke="rgba(148,163,184,0.35)" stroke-width="2" stroke-dasharray="8,6" />
-        <text x="770" y="350" text-anchor="end" fill="rgba(148,163,184,0.5)" font-size="10" font-weight="600">TN / MS STATE LINE</text>
-
-        <!-- Mississippi River -->
-        <path d="M 310 15 C 285 85, 255 150, 235 225 C 215 295, 228 360, 195 460" fill="none" stroke="rgba(6, 182, 212, 0.35)" stroke-width="18" stroke-linecap="round" />
-        <path d="M 310 15 C 285 85, 255 150, 235 225 C 215 295, 228 360, 195 460" fill="none" stroke="#06b6d4" stroke-width="3" stroke-opacity="0.65" />
-        <text transform="translate(222, 145) rotate(-72)" fill="#22d3ee" font-size="10.5" font-weight="700" opacity="0.8">MISSISSIPPI RIVER</text>
-
-        <!-- Major Interstate Corridors (I-40, I-55, I-240, TN-385, US-51) -->
-        <!-- I-40 West to East (BlueOval) -->
-        <path d="M 40 215 L 265 245 L 365 235 L 580 190 L 765 135" fill="none" stroke="rgba(248,250,252,0.16)" stroke-width="4" />
-        <text x="735" y="128" fill="rgba(248,250,252,0.45)" font-size="10" font-weight="700">I-40 EAST → BLUEOVAL CITY</text>
-
-        <!-- I-240 Loop & Poplar / TN-385 -->
-        <ellipse cx="430" cy="265" rx="115" ry="62" fill="none" stroke="rgba(248,250,252,0.15)" stroke-width="3.5" />
-        <path d="M 495 265 L 665 335" fill="none" stroke="rgba(248,250,252,0.18)" stroke-width="3.5" />
-        <text x="615" y="295" fill="rgba(248,250,252,0.45)" font-size="10" font-weight="700">TN-385 / POPLAR</text>
-
-        <!-- I-55 / US-51 North-South -->
-        <path d="M 420 55 L 360 240 L 355 325 L 395 435" fill="none" stroke="rgba(248,250,252,0.16)" stroke-width="3.5" />
-
-        <!-- Corridor Nodes -->
-        ${nodesSvg}
+      <svg viewBox="0 0 800 470" style="max-width:800px" role="group" aria-label="Map of Greater Memphis tech corridors">
+        ${MAP_BACKDROP}
+        ${data.corridors.map((cg) => corridorNode(cg, cg.id === selectedCorridorId)).join("")}
       </svg>
     </div>
-  `;
+    <p class="card-meta">Number in each circle: open roles. Bigger circle: more local tech staff.</p>`;
 
   container.querySelectorAll(".corridor-map-node").forEach((el) => {
-    const cid = dataAttr(el, "id");
-    const cg = /** @type {import("./types.js").Corridor} */ (data.corridors.find((c) => c.id === cid));
-    el.addEventListener("mouseenter", (e) => {
-      showTooltip(
-        e,
-        `<div style="font-weight:700;color:${cg.color};">${cg.name}</div>
-         <div>Employers: <b>${cg.company_count}</b> | Verified IT Roles: <b>${cg.job_count}</b></div>
-         <div>Est. Local Tech Roles: <b>${cg.local_tech_roles_est}</b> | Avg Pay: <b>${fmtCurrency(cg.avg_salary_usd)}</b></div>
-         <div>Work Modes: <b>${cg.work_modes["On-site"]}</b> On-site, <b>${cg.work_modes["Hybrid"]}</b> Hybrid, <b>${cg.work_modes["Remote"]}</b> Remote</div>
-         <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Click to inspect corridor employers & skills</div>`
-      );
-    });
-    el.addEventListener("mouseleave", hideTooltip);
-    el.addEventListener("click", () => {
-      hideTooltip();
-      if (callbacks && callbacks.onCorridorSelect) {
-        callbacks.onCorridorSelect(cid);
-      }
-    });
+    const cg = /** @type {import("./types.js").Corridor} */ (data.corridors.find((c) => c.id === dataAttr(el, "id")));
+    bindMark(
+      el,
+      () => tip(cg.name, [`<b>${cg.company_count}</b> employers · <b>${cg.job_count}</b> open roles`, `Average pay ${fmtCurrency(cg.avg_salary_usd)}`, `${cg.work_modes["On-site"]} on-site, ${cg.work_modes["Hybrid"]} hybrid, ${cg.work_modes["Remote"]} remote`], "Select to see its employers and skills"),
+      () => callbacks.onCorridorSelect(cg.id)
+    );
   });
-}
-
-/**
- * @param {string} hex  "#rrggbb"
- * @param {number} alpha
- */
-export function hexToRgba(hex, alpha) {
-  const clean = hex.replace("#", "");
-  const r = parseInt(clean.substring(0, 2), 16) || 99;
-  const g = parseInt(clean.substring(2, 4), 16) || 102;
-  const b = parseInt(clean.substring(4, 6), 16) || 241;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }

@@ -30,6 +30,7 @@ const FALLBACK_COLOR = "#6366f1";
  * @property {Row[]} companyEnrichment
  * @property {Row[]} companies
  * @property {Row[]} jobs
+ * @property {Row[]} closedJobs
  * @property {Row[]} benchmarks
  * @property {Row[]} salaryByClassification
  * @property {Row[]} corridorWorkmodeMatrix
@@ -54,6 +55,7 @@ export function readTables(db) {
     companyEnrichment: q("SELECT * FROM company_enrichment"),
     companies: q("SELECT * FROM companies ORDER BY is_watchlist_only ASC, local_tech_roles_est DESC, company_name ASC"),
     jobs: q("SELECT * FROM v_jobs_enriched WHERE is_active = 1 ORDER BY job_id ASC"),
+    closedJobs: q("SELECT * FROM v_jobs_enriched WHERE is_active = 0 ORDER BY job_id ASC"),
     benchmarks: q("SELECT * FROM salary_benchmarks_2026 ORDER BY mid_usd DESC"),
     salaryByClassification: q("SELECT * FROM v_salary_by_classification"),
     corridorWorkmodeMatrix: q("SELECT * FROM v_corridor_workmode_matrix"),
@@ -266,18 +268,20 @@ const COMPANY_FIELDS_ON_JOB = /** @type {const} */ ([
 ]);
 
 /**
- * Give each job its company's classification and its canonical skills, and file it under its company (in place).
+ * Give each job its company's classification and its canonical skills (in place). Active jobs
+ * are also filed under their company; closed ones are not, so they never count toward roll-ups.
  * @param {Row[]} jobs
  * @param {Map<string, Company>} companyByName
  * @param {Map<number, SkillRef[]>} skillsByJob
+ * @param {boolean} fileUnderCompany
  */
-function attachJobs(jobs, companyByName, skillsByJob) {
+function attachJobs(jobs, companyByName, skillsByJob, fileUnderCompany) {
   jobs.forEach((j) => {
     const comp = companyByName.get(j.company_name);
     if (comp) COMPANY_FIELDS_ON_JOB.forEach((f) => (j[f] = comp[f]));
     j.canonical_skills = skillsByJob.get(j.job_id) || [];
     j.skill_ids = j.canonical_skills.map((/** @type {SkillRef} */ s) => s.id);
-    if (comp) comp.jobs.push(/** @type {Job} */ (j));
+    if (comp && fileUnderCompany) comp.jobs.push(/** @type {Job} */ (j));
   });
 }
 
@@ -555,7 +559,9 @@ export function buildDataset(t) {
   const companies = /** @type {Company[]} */ (t.companies);
   const companyByName = new Map(companies.map((c) => [c.company_name, c]));
 
-  attachJobs(t.jobs, companyByName, groupSkillsByJob(t.jobSkillMap, skillMeta));
+  const skillsByJob = groupSkillsByJob(t.jobSkillMap, skillMeta);
+  attachJobs(t.jobs, companyByName, skillsByJob, true);
+  attachJobs(t.closedJobs, companyByName, skillsByJob, false);
   const jobs = /** @type {Job[]} */ (t.jobs);
   finishCompanies(companies, groupSkillsByCompany(t.companySkillMap, skillMeta));
 
@@ -570,6 +576,7 @@ export function buildDataset(t) {
     skills,
     companies,
     jobs,
+    closed_jobs: /** @type {Job[]} */ (t.closedJobs),
     corridors: t.corridorGroups.map((cg) => buildCorridor(cg, companies, jobs, skillMeta)),
     sectors,
     benchmarks: t.benchmarks,

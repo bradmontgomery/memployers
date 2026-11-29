@@ -3,10 +3,10 @@
  */
 import { DATA } from "../state.js";
 import { byId } from "../dom.js";
-import { escHtml, fmtCurrency, fmtShortK } from "../format.js";
+import { escHtml, fmtCurrency } from "../format.js";
 import { countBy } from "../logic.js";
 
-/** Fill the tab counts and the KPI ribbon. */
+/** Fill the tab counts and the one-sentence summary that leads the page. */
 export function renderKpiRibbon() {
   const k = DATA.kpis;
   byId("nav-count-skills").textContent = String(k.total_canonical_skills);
@@ -16,49 +16,13 @@ export function renderKpiRibbon() {
   byId("benchmark-count").textContent = String(DATA.benchmarks.length);
   byId("curated-count").textContent = String(DATA.curated_queries.length);
 
-  const cards = [
-    {
-      label: "Memphis IT Employers",
-      value: k.total_companies,
-      sub: `${k.active_companies} Active + ${k.watchlist_companies} Watchlist/Startups`,
-      accent: "#6366f1"
-    },
-    {
-      label: "Verified 2026 IT Postings",
-      value: k.total_jobs,
-      sub: `~${k.local_tech_roles_est} Est. Local Tech Roles (${k.total_company_open_roles.toLocaleString()} Total Open)`,
-      accent: "#06b6d4"
-    },
-    {
-      label: "Canonical Tech Skills",
-      value: k.total_canonical_skills,
-      sub: `Normalized across ${Object.keys(DATA.skill_categories).length} domains & ${k.raw_tag_count} raw stack tags`,
-      accent: "#ec4899"
-    },
-    {
-      label: "Advertised IT Salary Median",
-      value: fmtCurrency(k.median_salary_usd),
-      sub: `Mean ${fmtCurrency(k.mean_salary_usd)} (${fmtShortK(k.min_salary_usd)} – ${fmtShortK(k.max_salary_usd)} range)`,
-      accent: "#10b981"
-    },
-    {
-      label: "Work-Mode Split",
-      value: `${Math.round((k.work_modes["On-site"] / k.total_jobs) * 100)}% On-site`,
-      sub: `${k.work_modes["On-site"]} On-site · ${k.work_modes["Hybrid"]} Hybrid · ${k.work_modes["Remote"]} Remote`,
-      accent: "#f59e0b"
-    }
-  ];
-
-  byId("kpi-ribbon").innerHTML = cards
-    .map(
-      (c) => `
-    <div class="kpi-card" style="--kpi-accent: ${c.accent}">
-      <div class="kpi-label">${escHtml(c.label)}</div>
-      <div class="kpi-value">${escHtml(c.value)}</div>
-      <div class="kpi-sub">${escHtml(c.sub)}</div>
-    </div>`
-    )
-    .join("");
+  const onsitePct = Math.round((k.work_modes["On-site"] / Math.max(1, k.total_jobs)) * 100);
+  byId("kpi-ribbon").innerHTML = `
+    <p class="summary-line">
+      <b>${k.total_jobs.toLocaleString()} open IT roles</b> at <b>${k.total_companies} Greater Memphis employers</b>,
+      across ${k.total_canonical_skills} skills. Advertised pay has a median of <b>${fmtCurrency(k.median_salary_usd)}</b>
+      (${k.jobs_with_salary} postings list pay), and ${onsitePct}% of roles are on-site.
+    </p>`;
 }
 
 /**

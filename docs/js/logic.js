@@ -368,7 +368,8 @@ export const JOB_CSV_COLUMNS = /** @type {const} */ ([
   "raw_compensation",
   "annual_mid_usd",
   "tech_stack_tags",
-  "source_url"
+  "source_url",
+  "is_active"
 ]);
 
 /**

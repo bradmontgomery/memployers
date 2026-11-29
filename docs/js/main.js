@@ -39,7 +39,7 @@ function showLoadError(err) {
       : "Check your connection and reload. If you're developing locally, run <code>make build</code>, then <code>make serve</code>.";
   const message = err instanceof Error ? err.message : String(err);
   byId("kpi-ribbon").innerHTML =
-    `<div class="panel-card">Couldn't load the jobs database: ${escHtml(message)}. ${hint}</div>`;
+    `<p class="summary-line">⚠️ Couldn't load the jobs database: ${escHtml(message)}. ${hint}</p>`;
 }
 
 async function initApp() {
@@ -50,7 +50,7 @@ async function initApp() {
     }
     const { db, bytes } = await openDatabase(initSqlJs, fetch);
     setLoaded(hydrate(db), db);
-    byId("wasm-engine-badge").textContent = `⚡ SQLite 3 WASM Ready (${Math.round(bytes / 1024)} KB)`;
+    byId("wasm-engine-badge").textContent = `Database loaded (${Math.round(bytes / 1024)} KB)`;
   } catch (err) {
     showLoadError(err);
     return;
@@ -76,10 +76,39 @@ async function initApp() {
 // Event wiring
 // ---------------------------------------------------------------------------
 
+/** Same key the inline <head> script reads to apply the theme before first paint. */
+const THEME_KEY = "memployers-theme";
+
+/** @returns {"light" | "dark"} the theme in effect: the user's pick, else the OS setting */
+function effectiveTheme() {
+  const picked = document.documentElement.dataset.theme;
+  if (picked === "light" || picked === "dark") return picked;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function showThemeLabel() {
+  byId("theme-icon").textContent = effectiveTheme() === "dark" ? "☀️ Light" : "🌙 Dark";
+}
+
+/** @param {"light" | "dark"} theme */
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* storage blocked: the choice lasts for this page view only */
+  }
+  showThemeLabel();
+}
+
+
 /** @param {string} tabId */
 function switchTab(tabId) {
   document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.classList.toggle("active", data(btn, "tab") === tabId);
+    const isActive = data(btn, "tab") === tabId;
+    btn.classList.toggle("active", isActive);
+    if (isActive) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   document.querySelectorAll(".tab-pane").forEach((pane) => {
     pane.classList.toggle("active", pane.id === tabId);
@@ -91,9 +120,9 @@ function bindChrome() {
   onClickAll(document, ".nav-tab", (btn) => switchTab(data(btn, "tab")));
 
   byId("theme-toggle-btn").addEventListener("click", () => {
-    const isLight = document.documentElement.classList.toggle("light");
-    byId("theme-icon").textContent = isLight ? "🌙 Dark" : "☀️ Light";
+    setTheme(effectiveTheme() === "dark" ? "light" : "dark");
   });
+  showThemeLabel();
 
   const globalInput = field("global-search-input");
   globalInput.addEventListener("keydown", (e) => {
@@ -109,7 +138,7 @@ function bindChrome() {
     if (/** @type {HTMLElement} */ (e.target).id === "detail-modal-backdrop") closeModal();
   });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeModal();
+    if (e.key === "Escape" && byId("detail-modal-backdrop").classList.contains("open")) closeModal();
   });
 }
 
