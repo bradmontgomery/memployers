@@ -17,7 +17,7 @@
     "@playwright/test": "1.65.1",
     "@types/node": "22.20.7",
     "@types/sql.js": "1.16.1",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "globals": "17.14.0",
     "sql.js": "1.10.3",
     "typescript": "7.0.2"
